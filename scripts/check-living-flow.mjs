@@ -60,8 +60,10 @@ check('遊戲起始第一人稱且可切換第三人稱',
   main.includes("cameraView: 'first',") &&
   beginJourney.includes("state.cameraView = 'first'; // 遊戲起始第一人稱") &&
   main.includes("state.cameraView = state.cameraView === 'first' ? 'third' : 'first';"));
-check('回客廳與進車庫第三人稱保留',
-  (main.match(/state\.cameraView = 'third'; \/\/ (回客廳|進車庫)第三人稱/g) || []).length >= 3);
+check('回客廳與進車庫起始第一人稱',
+  (main.match(/state\.cameraView = 'first'; \/\/ (所有場景起始|進車庫拿器材起始)第一人稱/g) || []).length >= 3 &&
+  !main.includes("state.cameraView = 'third'; // 回客廳") &&
+  !main.includes("state.cameraView = 'third'; // 進車庫"));
 check('重選個人裝備回到未確認並回客廳',
   journey.includes('this.outfitConfirmed = false;') && journey.includes("this.returnToLiving('personal')"));
 check('重選目的地回客廳且保留個人裝備確認',

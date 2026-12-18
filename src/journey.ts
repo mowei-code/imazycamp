@@ -1585,8 +1585,10 @@ export class JourneySystem {
     // DOM：清單、字幕、淡入淡出
     this.checklistEl = document.createElement('div');
     this.checklistEl.id = 'journey-checklist';
+    // 出門清單在 HUD 根層（z-index:10）之下：右側資訊／功能彈出面板
+    // 打開時要蓋在清單上，視角切換才按得到，不被清單擋住。
     this.checklistEl.style.cssText =
-      'position:fixed;right:58px;top:150px;z-index:40;background:rgba(20,32,28,0.86);width:min(300px,calc(100vw - 76px));max-height:calc(100vh - 176px);overflow-y:auto;' +
+      'position:fixed;right:58px;top:150px;z-index:9;background:rgba(20,32,28,0.86);width:min(300px,calc(100vw - 76px));max-height:calc(100vh - 176px);overflow-y:auto;' +
       'border:2px solid rgba(255,240,200,0.65);border-radius:16px;padding:12px 14px;' +
       'color:#fff6e0;font:600 15px/1.65 "PingFang TC","Microsoft JhengHei",sans-serif;' +
       'pointer-events:none;display:none;box-shadow:0 8px 24px rgba(0,0,0,0.35)';
@@ -1597,7 +1599,7 @@ export class JourneySystem {
     this.checklistReopenEl.type = 'button';
     this.checklistReopenEl.setAttribute('aria-label', '打開出門清單');
     this.checklistReopenEl.style.cssText =
-      'position:fixed;right:76px;top:172px;z-index:40;display:none;min-height:44px;' +
+      'position:fixed;right:76px;top:172px;z-index:9;display:none;min-height:44px;' +
       'background:rgba(20,32,28,0.88);border:2px solid rgba(255,240,200,0.65);' +
       'border-radius:999px;padding:8px 14px;color:#fff6e0;cursor:pointer;' +
       'font:700 15px/1.3 "PingFang TC","Microsoft JhengHei",sans-serif;' +
@@ -1631,7 +1633,7 @@ export class JourneySystem {
     this.gearSelectionEl.style.cssText =
       'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:55;display:none;' +
       'width:min(680px,calc(100vw - 24px));height:min(84vh,760px);overflow:hidden;flex-direction:column;' +
-      'background-color:rgba(255,255,255,0.10) !important;border:2px solid #ffffff;border-radius:22px;' +
+      'background-color:rgba(255,255,255,0.10) !important;border:2px solid #000000;border-radius:22px;' +
       'color:#ffffff;font:600 16px/1.45 "PingFang TC","Microsoft JhengHei",sans-serif;' +
       'box-shadow:none;backdrop-filter:blur(8px) saturate(1.08);-webkit-backdrop-filter:blur(8px) saturate(1.08);text-shadow:0 1px 5px rgba(0,0,0,0.72)';
     this.gearSelectionEl.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -1641,8 +1643,8 @@ export class JourneySystem {
     selectionStyle.id = 'journey-gear-selection-style';
     selectionStyle.textContent =
       '#journey-gear-selection .gear-choice{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 12px;' +
-      'border:1px solid rgba(255,255,255,0.72);border-radius:14px;background:rgba(255,255,255,0.10);cursor:pointer;touch-action:manipulation}' +
-      '#journey-gear-selection .gear-choice:has(input:checked){background:rgba(127,212,201,0.30);border-color:#ffffff}' +
+      'border:1.5px solid #000000;border-radius:14px;background:rgba(255,255,255,0.10);cursor:pointer;touch-action:manipulation}' +
+      '#journey-gear-selection .gear-choice:has(input:checked){background:rgba(127,212,201,0.30);border-color:#000000}' +
       '#journey-gear-selection input{width:26px;height:26px;flex:none;accent-color:#2e9e7b}' +
       '#journey-gear-confirm{position:relative}' +
       '#journey-gear-confirm::after{content:"👈";position:absolute;right:-34px;top:50%;transform:translateY(-50%);font-size:28px;' +
@@ -1657,7 +1659,7 @@ export class JourneySystem {
     this.outfitEl.style.cssText =
       'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:56;display:none;' +
       'width:min(560px,calc(100vw - 24px));max-height:min(84vh,680px);overflow:hidden;flex-direction:column;' +
-      'background-color:rgba(255,255,255,0.10) !important;border:2px solid #ffffff;border-radius:22px;' +
+      'background-color:rgba(255,255,255,0.10) !important;border:2px solid #000000;border-radius:22px;' +
       'color:#ffffff;font:600 16px/1.45 "PingFang TC","Microsoft JhengHei",sans-serif;' +
       'box-shadow:none;backdrop-filter:blur(8px) saturate(1.08);-webkit-backdrop-filter:blur(8px) saturate(1.08);text-shadow:0 1px 5px rgba(0,0,0,0.72)';
     this.outfitEl.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -1667,8 +1669,8 @@ export class JourneySystem {
     outfitStyle.id = 'journey-outfit-selection-style';
     outfitStyle.textContent =
       '#journey-outfit-selection .gear-choice{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 12px;' +
-      'border:1px solid rgba(255,255,255,0.72);border-radius:14px;background:rgba(255,255,255,0.10);cursor:pointer;touch-action:manipulation}' +
-      '#journey-outfit-selection .gear-choice:has(input:checked){background:rgba(127,212,201,0.30);border-color:#ffffff}' +
+      'border:1.5px solid #000000;border-radius:14px;background:rgba(255,255,255,0.10);cursor:pointer;touch-action:manipulation}' +
+      '#journey-outfit-selection .gear-choice:has(input:checked){background:rgba(127,212,201,0.30);border-color:#000000}' +
       '#journey-outfit-selection input{width:26px;height:26px;flex:none;accent-color:#2e9e7b}' +
       '@media (max-width:600px){#journey-outfit-selection{top:auto;bottom:12px;transform:translateX(-50%);max-height:82vh}}';
     document.head.appendChild(outfitStyle);
@@ -1680,7 +1682,7 @@ export class JourneySystem {
     this.reselectBtnEl.setAttribute('aria-label', '直接返回上一個選單');
     this.reselectBtnEl.style.cssText =
       'position:fixed;right:max(20px,env(safe-area-inset-right));top:132px;z-index:54;display:none;' +
-      'min-height:48px;padding:10px 18px;border-radius:999px;border:1.5px solid #ffffff;' +
+      'min-height:48px;padding:10px 18px;border-radius:999px;border:1.5px solid #000000;' +
       'background:transparent;color:#ffffff;font:800 16px "PingFang TC","Microsoft JhengHei",sans-serif;' +
       'box-shadow:none;text-shadow:0 1px 4px rgba(0,0,0,0.65);cursor:pointer;touch-action:manipulation';
     this.reselectBtnEl.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -4573,14 +4575,14 @@ export class JourneySystem {
       `<div style="flex:none;padding:18px 20px 10px"><div style="font-size:24px;font-weight:800">🧳 車庫：勾選要裝上車的露營器材</div>` +
       `<div style="color:#ffffff;margin-top:4px">目的地已選好；新入庫器材會自動出現在這裡，確認後照清單裝上車。</div>` +
       `<div style="display:flex;gap:8px;margin-top:12px">` +
-      `<button id="journey-gear-all" type="button" style="min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid #ffffff;background:transparent;color:#ffffff;font:700 15px sans-serif;cursor:pointer">全部勾選</button>` +
-      `<button id="journey-gear-none" type="button" style="min-height:44px;padding:8px 16px;border-radius:999px;border:1px solid #ffffff;background:transparent;color:#ffffff;font:700 15px sans-serif;cursor:pointer">全部取消</button>` +
+      `<button id="journey-gear-all" type="button" style="min-height:44px;padding:8px 16px;border-radius:999px;border:1.5px solid #000000;background:transparent;color:#ffffff;font:700 15px sans-serif;cursor:pointer">全部勾選</button>` +
+      `<button id="journey-gear-none" type="button" style="min-height:44px;padding:8px 16px;border-radius:999px;border:1.5px solid #000000;background:transparent;color:#ffffff;font:700 15px sans-serif;cursor:pointer">全部取消</button>` +
       `<div id="journey-gear-count" style="margin-left:auto;align-self:center;color:#a8f0c8;font-weight:800">已勾選 ${this.selected.size}/${JOURNEY_ITEMS.length}</div></div></div>` +
       `<div style="flex:1;min-height:0;overflow-y:auto;padding:8px 20px">` +
       `<div style="font-size:18px;font-weight:800;margin:2px 0 8px">⛺ 露營器材</div>` +
       `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;align-content:start">${rows}</div></div>` +
       `<div style="flex:none;padding:14px 56px 18px 20px;text-align:right">` +
-      `<button id="journey-gear-confirm" type="button" style="min-height:54px;padding:12px 24px;border-radius:999px;border:0;background:#2e9e7b;color:white;font:800 18px sans-serif;cursor:pointer;touch-action:manipulation">確認器材，開始裝車</button></div>`;
+      `<button id="journey-gear-confirm" type="button" style="min-height:54px;padding:12px 24px;border-radius:999px;border:1.5px solid #000000;background:#2e9e7b;color:white;font:800 18px sans-serif;cursor:pointer;touch-action:manipulation">確認器材，開始裝車</button></div>`;
     this.gearSelectionEl.querySelectorAll<HTMLInputElement>('input[data-journey-gear]').forEach((input) => {
       input.addEventListener('change', () => {
         if (input.checked) this.selected.add(input.dataset.journeyGear!);
@@ -4623,8 +4625,8 @@ export class JourneySystem {
       `<div style="font-size:18px;font-weight:800;margin:16px 0 8px">🔑 隨身物品（出門戴在身上）</div>` +
       `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">${carryRows}</div></div>` +
       `<div style="flex:none;padding:14px 20px 18px;display:flex;gap:10px;justify-content:flex-end">` +
-      `<button id="journey-outfit-close" type="button" style="min-height:54px;padding:12px 20px;border-radius:999px;border:1px solid #ffffff;background:transparent;color:#ffffff;font:700 16px sans-serif;cursor:pointer;touch-action:manipulation">先不換</button>` +
-      `<button id="journey-outfit-confirm" type="button" style="min-height:54px;padding:12px 24px;border-radius:999px;border:0;background:#2e9e7b;color:white;font:800 18px sans-serif;cursor:pointer;touch-action:manipulation">穿好了，下一步：選目的地</button></div>`;
+      `<button id="journey-outfit-close" type="button" style="min-height:54px;padding:12px 20px;border-radius:999px;border:1.5px solid #000000;background:transparent;color:#ffffff;font:700 16px sans-serif;cursor:pointer;touch-action:manipulation">先不換</button>` +
+      `<button id="journey-outfit-confirm" type="button" style="min-height:54px;padding:12px 24px;border-radius:999px;border:1.5px solid #000000;background:#2e9e7b;color:white;font:800 18px sans-serif;cursor:pointer;touch-action:manipulation">穿好了，下一步：選目的地</button></div>`;
     this.outfitEl.querySelectorAll<HTMLInputElement>('input[data-outfit]').forEach((input) => {
       input.addEventListener('change', () => {
         const id = input.dataset.outfit!;

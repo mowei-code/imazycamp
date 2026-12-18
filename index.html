@@ -3683,24 +3683,42 @@
     /* --- 右邊居中白色圓圖示目錄（2026-12-17 Mo 截圖）---
        目錄全部收右邊一串白色圈圈透明底；資訊／功能點按彈出、再點收回；
        情境鍵左上、提示欄在情境鍵下方置中，互不重疊；猴子全屏只留搖桿＋即時訊息＋猴子。 */
-    .hud-edge-controls { gap: 5px; z-index: 30; }
-    .hud-edge-controls > button {
-      width: clamp(38px, calc((100dvh - 70px) / 11), 54px);
-      height: clamp(38px, calc((100dvh - 70px) / 11), 54px);
-      min-width: 38px; min-height: 38px;
-      flex-direction: column; gap: 0; padding: 2px;
-      background: transparent; border: 2px solid rgba(255,255,255,0.92);
-      color: #fff; font-size: clamp(15px, 2.4dvh, 20px); font-weight: 700;
-      text-shadow: 0 1px 4px rgba(0,0,0,0.65); backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px); white-space: normal; text-align: center;
+    /* 右側圖示等距居中；標籤一律橫式置中，不再因圓鈕窄而直列（2026-12-18 Mo） */
+    .hud-edge-controls {
+      gap: 6px; z-index: 30; justify-content: center; align-items: center;
     }
-    .hud-edge-controls > button .hud-rail-label { font-size: 9px; line-height: 1.1; }
-    .hud-edge-controls > .hud-rail-btn { font-size: clamp(13px, 2dvh, 17px); line-height: 1.15; }
-    #btn-audio, #btn-audio-carplay, #btn-cam, #btn-menu { font-size: 10px; }
+    .hud-edge-controls > button {
+      width: clamp(34px, calc((100dvh - 54px) / 10), 54px);
+      height: clamp(34px, calc((100dvh - 54px) / 10), 54px);
+      min-width: 34px; min-height: 34px;
+      flex: 0 0 auto; flex-direction: column; align-items: center; justify-content: center;
+      gap: 1px; padding: 2px 1px; overflow: hidden;
+      background: transparent; border: 2px solid rgba(255,255,255,0.92);
+      color: #fff; font-size: clamp(14px, 2.2dvh, 18px); font-weight: 700;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.65); backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px); white-space: nowrap; text-align: center;
+      writing-mode: horizontal-tb; text-orientation: mixed;
+    }
+    .hud-edge-controls > button .hud-rail-icon {
+      display: block; width: 100%; text-align: center; line-height: 1;
+      white-space: nowrap; writing-mode: horizontal-tb; text-orientation: mixed;
+    }
+    .hud-edge-controls > button .hud-rail-label {
+      display: block; width: 100%; text-align: center;
+      font-size: clamp(8px, 1.35dvh, 10px); line-height: 1.1; letter-spacing: 0;
+      white-space: nowrap; word-break: keep-all; overflow-wrap: normal;
+      writing-mode: horizontal-tb; text-orientation: mixed;
+    }
+    .hud-edge-controls > .hud-rail-btn { font-size: clamp(13px, 2dvh, 17px); line-height: 1.1; }
+    #btn-help {
+      background: transparent; border: 2px solid rgba(255,255,255,0.92);
+      color: #fff; box-shadow: none; font-size: clamp(20px, 3dvh, 26px); font-weight: 800;
+    }
+    #btn-help:hover { background: rgba(255,255,255,0.22); border-color: #fff; }
     .hud-edge-controls > button.is-open { background: rgba(255,255,255,0.22); }
     .hud-pop-panel {
-      position: fixed; right: calc(clamp(38px, calc((100dvh - 70px) / 11), 54px) + 22px);
-      top: 50%; transform: translateY(-50%); z-index: 29;
+      position: fixed; right: calc(clamp(34px, calc((100dvh - 54px) / 10), 54px) + 22px);
+      top: 50%; transform: translateY(-50%); z-index: 46;
       display: flex; flex-direction: column; gap: 8px; max-width: min(520px, calc(100vw - 110px));
       padding: 12px; border-radius: 16px; background: rgba(255,255,255,0.10);
       border: 2px solid rgba(255,255,255,0.85); color: #fff;
@@ -3779,17 +3797,16 @@
          視角／說明／聲音／相簿／暫停／主選單／全屏／下選單都在右邊一串；
          情境鍵（自動停車／自動駕駛等即時操作）留在左上，不被提示欄蓋住。 -->
     <div class="hud-edge-controls" aria-label="選單開關">
-      <button id="btn-info-toggle" class="hud-rail-btn" type="button" title="資訊：時間／天氣／地點／車況" aria-label="資訊開關" aria-expanded="false">ℹ<span class="hud-rail-label">資訊</span></button>
-      <button id="btn-func-toggle" class="hud-rail-btn" type="button" title="功能：日夜／下雨／時段／天氣" aria-label="功能開關" aria-expanded="false">⚙<span class="hud-rail-label">功能</span></button>
-
-      <button id="btn-help" class="hud-btn hud-rail-btn" type="button" title="操作說明 (H / ?)" aria-label="操作說明">❓ 說明</button>
-      <button id="btn-audio-carplay" class="hud-btn hud-rail-btn" type="button" title="只開關 CarPlay 音樂/電台聲音，不影響背景環境聲" aria-label="CarPlay聲音開關，目前開啟，點一下關閉" aria-pressed="true">🎵 CarPlay聲音：開</button>
-      <button id="btn-audio" class="hud-btn hud-rail-btn" type="button" title="只開關背景環境聲（風/浪/雨），不影響 CarPlay (M)" aria-label="背景聲音開關，目前開啟，點一下關閉" aria-pressed="true">🌊 背景聲音：開</button>
-      <button id="btn-album" class="hud-btn hud-rail-btn" type="button" title="打開相簿：看照片、下載">📷 相簿</button>
-      <button id="btn-pause" class="hud-btn hud-rail-btn" type="button" title="暫停選單">⏸ 暫停</button>
-      <button id="btn-menu" class="hud-btn hud-rail-btn" type="button" title="回到主選單 (Esc)">🏠 主選單</button>
-      <button id="btn-hide-all" type="button" title="隱藏所有訊息">🙈</button>
-      <button id="btn-toggle-bottom" class="hud-edge-toggle is-open" type="button" title="下選單：收起底部橫條" aria-label="下選單，收起底部橫條" aria-expanded="true"><span aria-hidden="true">▽</span><span class="hud-edge-label" aria-hidden="true">下選單</span></button>
+      <button id="btn-info-toggle" class="hud-rail-btn" type="button" title="資訊：時間／天氣／地點／車況" aria-label="資訊開關" aria-expanded="false"><span class="hud-rail-icon" aria-hidden="true">ℹ</span><span class="hud-rail-label">資訊</span></button>
+      <button id="btn-func-toggle" class="hud-rail-btn" type="button" title="功能：日夜／下雨／時段／天氣" aria-label="功能開關" aria-expanded="false"><span class="hud-rail-icon" aria-hidden="true">⚙</span><span class="hud-rail-label">功能</span></button>
+      <button id="btn-audio-carplay" class="hud-btn hud-rail-btn" type="button" title="只開關 CarPlay 音樂/電台聲音，不影響背景環境聲" aria-label="CarPlay聲音開關，目前開啟，點一下關閉" aria-pressed="true"><span class="hud-rail-icon" aria-hidden="true">🎵</span><span class="hud-rail-label">音樂開</span></button>
+      <button id="btn-audio" class="hud-btn hud-rail-btn" type="button" title="只開關背景環境聲（風/浪/雨），不影響 CarPlay (M)" aria-label="背景聲音開關，目前開啟，點一下關閉" aria-pressed="true"><span class="hud-rail-icon" aria-hidden="true">🌊</span><span class="hud-rail-label">背景開</span></button>
+      <button id="btn-album" class="hud-btn hud-rail-btn" type="button" title="打開相簿：看照片、下載"><span class="hud-rail-icon" aria-hidden="true">📷</span><span class="hud-rail-label">相簿</span></button>
+      <button id="btn-pause" class="hud-btn hud-rail-btn" type="button" title="暫停選單"><span class="hud-rail-icon" aria-hidden="true">⏸</span><span class="hud-rail-label">暫停</span></button>
+      <button id="btn-menu" class="hud-btn hud-rail-btn" type="button" title="回到主選單 (Esc)"><span class="hud-rail-icon" aria-hidden="true">🏠</span><span class="hud-rail-label">主選單</span></button>
+      <button id="btn-hide-all" type="button" title="隱藏所有訊息"><span class="hud-rail-icon" aria-hidden="true">🙈</span></button>
+      <button id="btn-toggle-bottom" class="hud-edge-toggle is-open" type="button" title="下選單：收起底部橫條" aria-label="下選單，收起底部橫條" aria-expanded="true"><span class="hud-rail-icon" aria-hidden="true">▽</span><span class="hud-rail-label" aria-hidden="true">下選單</span></button>
+      <button id="btn-help" class="hud-btn hud-rail-btn" type="button" title="操作說明 (H / ?)" aria-label="操作說明"><span class="hud-rail-icon" aria-hidden="true">?</span></button>
     </div>
 
     <div id="hud-info-panel" class="hud-pop-panel hud-hidden" aria-label="資訊">

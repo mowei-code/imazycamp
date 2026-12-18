@@ -3776,7 +3776,7 @@ async function bootstrap(): Promise<void> {
   };
   journey.onReturnToLiving = (reason) => {
     state.mode = 'walking';
-    state.cameraView = 'third'; // 回客廳第三人稱（2026-12-17 Mo）
+    state.cameraView = 'first'; // 所有場景起始第一人稱（2026-12-18 Mo）
     safeSpawn(new THREE.Vector3(SOFA_POS.x, 0, SOFA_POS.z - 0.9), SOFA_POS.yaw);
     camping.pitch = -0.03;
     setTouchGamepadForMode('walking', handleLookDelta);
@@ -3863,7 +3863,7 @@ async function bootstrap(): Promise<void> {
       if (journey.loaded.has('bike')) bike.detachToGround(new THREE.Vector3(212.75, 0, 6.05), 0);
       else bike.setAbsent();
       state.mode = 'walking';
-      state.cameraView = 'third'; // 回客廳第三人稱（2026-12-17 Mo）
+      state.cameraView = 'first'; // 所有場景起始第一人稱（2026-12-18 Mo）
       camping.spawnAt(new THREE.Vector3(SOFA_POS.x, 0, SOFA_POS.z), SOFA_POS.yaw);
       camping.pitch = -0.03;
       journey.arriveHome();
@@ -3897,7 +3897,7 @@ async function bootstrap(): Promise<void> {
       van.teleport(GARAGE_VAN.x, GARAGE_VAN.z, GARAGE_VAN.yaw);
       bike.detachToGround(new THREE.Vector3(212.75, 0, 6.05), 0);
       safeSpawn(new THREE.Vector3(GARAGE_VAN.x, 0, 6.8), 0);
-      state.cameraView = 'third'; // 進車庫第三人稱（2026-12-17 Mo）
+      state.cameraView = 'first'; // 進車庫拿器材起始第一人稱（2026-12-18 Mo）
       journey.enterGarage();
       syncJourneyState();
     });

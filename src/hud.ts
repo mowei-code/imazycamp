@@ -465,14 +465,16 @@ export class CampHUD {
     // 兩個獨立開關（2026-12-16 Mo）：CarPlay 聲音與背景環境聲分開，不互相誤關。
     for (const btn of [this.btnAudioEl, this.btnPauseAudioEl]) {
       if (!btn) continue;
-      btn.textContent = btn === this.btnAudioEl ? (ambientMuted ? '🔇背景關' : '🌊背景開') : ambientMuted ? '🔇 背景聲音：關' : '🌊 背景聲音：開';
+      if (btn === this.btnAudioEl) btn.innerHTML = `<span class="hud-rail-icon" aria-hidden="true">${ambientMuted ? '🔇' : '🌊'}</span><span class="hud-rail-label">${ambientMuted ? '背景關' : '背景開'}</span>`;
+      else btn.textContent = ambientMuted ? '🔇 背景聲音：關' : '🌊 背景聲音：開';
       btn.title = ambientMuted ? '背景環境聲已關閉 — 點一下開啟 (M)，不影響 CarPlay' : '背景環境聲開啟中 — 點一下關閉 (M)，不影響 CarPlay';
       btn.setAttribute('aria-label', `背景聲音開關，目前${ambientMuted ? '關閉' : '開啟'}`);
       btn.setAttribute('aria-pressed', ambientMuted ? 'false' : 'true');
     }
     for (const btn of [this.btnCarPlayAudioEl, this.btnPauseCarPlayAudioEl]) {
       if (!btn) continue;
-      btn.textContent = btn === this.btnCarPlayAudioEl ? (musicMuted ? '🔇音樂關' : '🎵音樂開') : musicMuted ? '🔇 CarPlay聲音：關' : '🎵 CarPlay聲音：開';
+      if (btn === this.btnCarPlayAudioEl) btn.innerHTML = `<span class="hud-rail-icon" aria-hidden="true">${musicMuted ? '🔇' : '🎵'}</span><span class="hud-rail-label">${musicMuted ? '音樂關' : '音樂開'}</span>`;
+      else btn.textContent = musicMuted ? '🔇 CarPlay聲音：關' : '🎵 CarPlay聲音：開';
       btn.title = musicMuted ? 'CarPlay 聲音已關閉 — 點一下開啟，不影響背景聲' : 'CarPlay 聲音開啟中 — 點一下關閉，不影響背景聲';
       btn.setAttribute('aria-label', `CarPlay聲音開關，目前${musicMuted ? '關閉' : '開啟'}`);
       btn.setAttribute('aria-pressed', musicMuted ? 'false' : 'true');
