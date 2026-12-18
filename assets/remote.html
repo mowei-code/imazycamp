@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>MAZYLAB CarPlay 遙控器</title>
+<style>
+html,body{margin:0;padding:0;background:#0b1018}
+
+#carplay-remote{position:fixed;inset:0;z-index:9999;overflow-y:auto;overflow-x:hidden;background:#0b1018;color:#f4f7fb;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;-webkit-tap-highlight-color:transparent}
+#carplay-remote *{box-sizing:border-box}
+.rm-wrap{max-width:560px;margin:0 auto;padding:14px 14px 96px}
+.rm-head{display:flex;align-items:center;gap:10px;padding:6px 2px 12px}
+.rm-head h1{font-size:20px;white-space:nowrap;margin:0;font-weight:900;flex:1}
+.rm-conn{font-size:13px;white-space:nowrap;font-weight:800;color:#fbbf24}
+.rm-conn.ok{color:#4ade80}.rm-conn.err{color:#f87171}
+.rm-power{border:1.5px solid rgba(255,255,255,.25);background:#252c37;color:#f4f7fb;border-radius:999px;padding:10px 14px;font-size:15px;white-space:nowrap;font-weight:850;cursor:pointer;min-height:48px}
+.rm-power.on{background:#14532d;border-color:#4ade80;color:#bbf7d0}
+.rm-status{background:#1b222d;border-radius:14px;padding:11px 14px;font-size:14px;font-weight:750;color:#bae6fd;margin-bottom:12px;line-height:1.55}
+.rm-status.err{background:#7f1d1d;color:#fecaca}
+.rm-retry{display:none;width:100%;border:0;border-radius:14px;background:#0284c7;color:#fff;padding:14px;font-size:16px;font-weight:850;cursor:pointer;margin-bottom:12px;min-height:54px}
+.rm-page{display:none}.rm-page.active{display:block}
+/* 開啟圖碼先顯示電源開關畫面，開啟才進 CarPlay 主畫面 */
+#carplay-remote.standby .rm-main,#carplay-remote.standby .rm-tabs,#carplay-remote.standby .rm-power,#carplay-remote.standby .rm-status{display:none}
+#carplay-remote.standby .rm-wrap{padding-bottom:24px}
+#carplay-remote.connected .rm-wrap>.rm-status{display:none}
+.rm-standby{display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:12vh 10px 40px}
+#carplay-remote.standby .rm-standby{display:flex}
+.rm-standby-title{font-size:24px;font-weight:900;margin-bottom:42px}
+.rm-standby-power{width:150px;height:150px;border-radius:50%;border:5px solid #7dd3fc;background:rgba(56,189,248,.08);color:#7dd3fc;font-size:84px;line-height:1;cursor:pointer;box-shadow:0 0 44px rgba(56,189,248,.35)}
+.rm-standby-power:active{transform:scale(.96);background:rgba(56,189,248,.2)}
+.rm-standby-label{font-size:21px;font-weight:900;margin-top:34px}
+.rm-standby-sub{color:#aeb9c6;font-size:15px;font-weight:700;margin-top:10px;line-height:1.6}
+.rm-exit{margin-top:36px;border:1.5px solid rgba(255,255,255,.28);background:transparent;color:#aeb9c6;border-radius:999px;padding:12px 22px;font-size:15px;font-weight:800;cursor:pointer;min-height:50px}
+.rm-home-top{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.rm-home-time{font-size:40px;font-weight:900;line-height:1}
+.rm-home-batt{background:#123d2a;color:#65f0a4;border-radius:999px;padding:5px 12px;font-weight:800}
+.rm-apps{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rm-app{border:0;border-radius:20px;color:#fff;padding:24px 10px;font-size:20px;font-weight:900;cursor:pointer;min-height:104px}
+.rm-app small{display:block;font-size:13px;font-weight:700;opacity:.85;margin-top:6px}
+.rm-app:active{transform:scale(.97)}
+.rm-card{background:#151d29;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:18px;margin-bottom:14px}
+.rm-cover{width:112px;height:112px;border-radius:20px;background:linear-gradient(145deg,#f6c453,#e11d48);display:flex;align-items:center;justify-content:center;font-size:58px;margin:0 auto 12px}
+.rm-track{font-size:24px;font-weight:900;text-align:center}
+.rm-artist{color:#aeb9c6;text-align:center;margin:5px 0 14px;font-weight:700}
+.rm-progress{display:flex;align-items:center;gap:9px;color:#93a3b5;font-size:13px;font-weight:700}
+.rm-bar{flex:1;height:12px;background:#39424f;border-radius:99px;overflow:hidden;cursor:pointer}
+.rm-bar i{display:block;height:100%;background:#38bdf8;border-radius:99px}
+.rm-controls{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:16px 0 6px}
+.rm-round{width:60px;height:60px;border-radius:50%;border:0;background:#2b3442;color:#fff;font-size:25px;cursor:pointer}
+.rm-round.main{width:76px;height:76px;background:#f4f7fb;color:#111827;font-size:32px}
+.rm-round:active,.rm-btn:active,.rm-row:active{transform:scale(.97)}
+.rm-modes{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:12px 0}
+.rm-btn{white-space:nowrap;border:1.5px solid rgba(255,255,255,.16);border-radius:999px;background:#252c37;color:#e8eef6;padding:11px 16px;font-size:15px;font-weight:800;cursor:pointer;min-height:50px}
+.rm-btn.active{background:#1f7ae0;border-color:#38bdf8;color:#fff}
+.rm-btn.green.active{background:#14532d;border-color:#4ade80}
+.rm-btn.amber.active{background:#7c4a03;border-color:#fbbf24}
+.rm-btn:disabled{opacity:.4}
+.rm-volume{display:flex;align-items:center;gap:10px;color:#aeb9c6;font-weight:750;margin-top:10px}
+.rm-volume input{flex:1;min-width:0;accent-color:#38bdf8;height:36px}
+.rm-lyrics{text-align:center;background:#111827;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:14px;margin-bottom:14px;display:none}
+.rm-lyrics.show{display:block}
+.rm-lyrics .sec{color:#fbbf24;font-weight:850;font-size:13px;letter-spacing:2px}
+.rm-lyrics .line{color:#7d8ca3;font-size:16px;font-weight:700;line-height:1.7}
+.rm-lyrics .line.active{color:#fff;font-size:21px;font-weight:900}
+.rm-label{font-weight:850;color:#aeb9c6;margin:16px 2px 9px;font-size:15px}
+.rm-row{display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:1px solid rgba(255,255,255,.1);background:#1f2733;color:#e8eef6;border-radius:15px;padding:13px;cursor:pointer;font-size:16px;font-weight:750;min-height:58px;margin-bottom:9px}
+.rm-row small{display:block;color:#93a3b5;font-weight:600;font-size:13px;margin-top:2px}
+.rm-row.active{background:#14532d;border-color:#4ade80;color:#fff}
+.rm-row:disabled{opacity:.45}
+.rm-row .tail{margin-left:auto;color:#7dd3fc;font-weight:900;white-space:nowrap;text-align:right}
+.rm-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.rm-ctl{border:1px solid rgba(255,255,255,.13);border-radius:17px;background:#252c37;color:#f4f7fb;padding:19px 10px;min-height:104px;cursor:pointer;font-size:18px;font-weight:850}
+.rm-ctl small{display:block;margin-top:8px;color:#aeb9c6;font-size:14px;font-weight:650}
+.rm-ctl.on{background:#14532d;border-color:#4ade80}
+.rm-ctl.warn.on{background:#7f1d1d;border-color:#f87171}
+.rm-map{position:relative;height:300px;border-radius:18px;overflow:hidden;background:linear-gradient(#2f6b45 0 48%,#d9b96f 48% 68%,#1d7fb8 68%)}
+.rm-place{position:absolute;transform:translate(-50%,-50%);background:rgba(10,16,24,.78);padding:4px 8px;border-radius:7px;font-weight:800;font-size:13px;white-space:nowrap}
+.rm-marker{position:absolute;width:32px;height:32px;transform:translate(-50%,-50%);z-index:2}
+.rm-marker:before{content:"";position:absolute;inset:2px;background:#38bdf8;clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%)}
+.rm-info{display:grid;grid-template-columns:1fr 1fr;gap:9px 16px;font-size:15px;margin-top:14px}
+.rm-info b{color:#fbbf24}
+.rm-freq{font-size:36px;font-weight:900;color:#7dd3fc;line-height:1.1}
+.rm-big{width:100%;border:0;border-radius:16px;padding:17px;font-size:20px;font-weight:900;cursor:pointer;min-height:64px;margin-top:12px}
+.rm-big small{display:block;font-size:14px;font-weight:750;margin-top:4px}
+.rm-big.park{background:#0284c7;color:#fff}.rm-big.park small{color:#bae6fd}
+.rm-big.go{background:#22c55e;color:#06280f}
+.rm-big.cancel{background:#7f1d1d;color:#fecaca}
+.rm-big:disabled{background:#374151;color:#d1d5db}.rm-big:disabled small{color:#fbbf24}
+.rm-rowflex{display:flex;gap:9px;flex-wrap:wrap}
+.rm-tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;background:rgba(13,18,27,.97);border-top:1px solid rgba(255,255,255,.14);display:flex;padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
+.rm-tab{flex:1;min-width:0;border:0;background:transparent;color:#aeb9c6;border-radius:14px;padding:9px 1px;font-size:13px;white-space:nowrap;font-weight:850;cursor:pointer;min-height:58px;line-height:1.35}
+.rm-tab.active{background:#1f7ae0;color:#fff}
+
+</style>
+</head>
+<body>
+<!-- 獨立遙控器頁面（2026-12-16 Mo 明確要求）：圖碼直接連本頁，
+     開頁即電源畫面並自動連線，不進遊戲主頁、不打連線參數。
+     自包含靜態頁，隨 assets 完整複製到 dist 並公開發布。 -->
+<div id="carplay-remote" class="standby">
+    <div class="rm-wrap">
+      <div class="rm-head">
+        <h1>🚐 CarPlay 遙控器</h1>
+        <span class="rm-conn" data-rm="conn">● 連線中</span>
+        <button class="rm-power" data-rm="power">⏻ 電源</button>
+      </div>
+      <div class="rm-status" data-rm="status">正在連回遊戲裡的 CarPlay…</div>
+      <button class="rm-retry" data-rm="retry">↻ 重新連線</button>
+      <div class="rm-standby">
+        <div class="rm-standby-title">🚐 MAZYLAB CarPlay</div>
+        <button class="rm-standby-power" data-rm="standby-power" aria-label="開啟 CarPlay 電源">⏻</button>
+        <div class="rm-standby-label">點電源開啟 CarPlay</div>
+        <div class="rm-standby-sub" data-rm="standby-sub">正在連回遊戲裡的 CarPlay…</div>
+        <button class="rm-exit" data-rm="exit">離開遙控器，玩遊戲</button>
+      </div>
+      <div class="rm-main">
+        <section class="rm-page active" data-rm-page="home">
+          <div class="rm-home-top"><span class="rm-home-time" data-rm="home-time">--:--</span><span class="rm-home-batt" data-rm="home-batt">🔋 --%</span></div>
+          <div class="rm-card">
+            <div class="rm-track" style="text-align:left" data-rm="home-track">—</div>
+            <div class="rm-artist" style="text-align:left;margin-bottom:0" data-rm="home-nav">—</div>
+          </div>
+          <div class="rm-status" data-rm="home-ap">—</div>
+          <div class="rm-apps">
+            <button class="rm-app" style="background:#e11d48" data-rm-goto="music">♫ 音樂<small>主題曲・輕音樂・卡拉 OK</small></button>
+            <button class="rm-app" style="background:#b45309" data-rm-goto="radio">📻 收音機<small>FM／AM・Podcast</small></button>
+            <button class="rm-app" style="background:#22a367" data-rm-goto="nav">🧭 導航<small>位置・方向・剩餘距離</small></button>
+            <button class="rm-app" style="background:#1f7ae0" data-rm-goto="control">🚐 車控<small>燈光・車邊帳・雨刷</small></button>
+            <button class="rm-app" style="background:#0f766e;grid-column:1/-1" data-rm-goto="autopilot">🤖 自動駕駛<small>路線・停靠・自動停車</small></button>
+          </div>
+        </section>
+        <section class="rm-page" data-rm-page="music">
+          <div class="rm-card">
+            <div class="rm-cover" data-rm="cover">♪</div>
+            <div class="rm-track" data-rm="track">—</div>
+            <div class="rm-artist" data-rm="artist">等待連線</div>
+            <div class="rm-progress"><span data-rm="elapsed">0:00</span><div class="rm-bar" data-rm="seekbar"><i data-rm="progress" style="width:0%"></i></div><span data-rm="duration">0:00</span></div>
+            <div class="rm-controls">
+              <button class="rm-round" data-cmd="music-prev">⏮</button>
+              <button class="rm-round main" data-rm="play" data-cmd="music-toggle">▶</button>
+              <button class="rm-round" data-cmd="music-next">⏭</button>
+              <button class="rm-btn" data-rm="repeat" data-cmd="music-repeat">🔁 清單循環</button>
+            </div>
+            <div class="rm-modes">
+              <button class="rm-btn" data-rm-mode="light">輕音樂</button>
+              <button class="rm-btn" data-rm-mode="ocean">海浪聲</button>
+              <button class="rm-btn" data-rm-mode="mix">混音</button>
+            </div>
+            <label class="rm-volume">🔈 <input data-rm="volume" type="range" min="0" max="100" value="65"> 🔊</label>
+          </div>
+          <div class="rm-lyrics" data-rm="lyrics"></div>
+          <div class="rm-label">🎵 曲目</div>
+          <div data-rm="tracks"></div>
+        </section>
+        <section class="rm-page" data-rm-page="radio">
+          <div class="rm-card">
+            <div class="rm-freq" data-rm="radio-freq">— —</div>
+            <div class="rm-track" style="text-align:left" data-rm="radio-name">選一個電台或 Podcast</div>
+            <div class="rm-artist" style="text-align:left" data-rm="radio-status">播收音機時音樂會自動暫停</div>
+            <div class="rm-progress" data-rm="radio-progress-wrap" style="display:none"><span data-rm="radio-elapsed">0:00</span><div class="rm-bar" data-rm="radio-seekbar"><i data-rm="radio-progress" style="width:0%"></i></div><span data-rm="radio-duration">0:00</span></div>
+            <div class="rm-controls">
+              <button class="rm-round" data-cmd="radio-prev">⏮</button>
+              <button class="rm-round main" data-rm="radio-play" data-cmd="radio-toggle">▶</button>
+              <button class="rm-round" data-cmd="radio-next">⏭</button>
+            </div>
+            <label class="rm-volume">🔈 <input data-rm="radio-volume" type="range" min="0" max="100" value="80"> 🔊</label>
+          </div>
+          <div class="rm-modes" style="justify-content:flex-start">
+            <button class="rm-btn active" data-rm-radio-tab="stations">📻 電台</button>
+            <button class="rm-btn" data-rm-radio-tab="podcasts">🎙 Podcast</button>
+          </div>
+          <div data-rm="stations"></div>
+          <div data-rm="podcasts" style="display:none"></div>
+        </section>
+        <section class="rm-page" data-rm-page="nav">
+          <div class="rm-card">
+            <div class="rm-map">
+              <span class="rm-place" style="left:24%;top:18%">⛰ 山頂露營場</span>
+              <span class="rm-place" style="left:45%;top:38%">🌲 海岸林道</span>
+              <span class="rm-place" style="left:58%;top:61%">🏖 金黃沙灘</span>
+              <span class="rm-place" style="left:82%;top:55%">🗼 觀海岬角</span>
+              <span class="rm-place" style="left:76%;top:24%">💧 山湖瀑布</span>
+              <div class="rm-marker" data-rm="marker"></div>
+            </div>
+            <div class="rm-info">
+              <div>目前位置：<b data-rm="location">—</b></div>
+              <div>車頭方向：<b data-rm="heading">—</b></div>
+              <div>行駛時速：<b data-rm="speed">—</b></div>
+              <div>目的地：<b data-rm="destination">—</b></div>
+              <div>剩餘距離：<b data-rm="distance">—</b></div>
+              <div>時間／電量：<b data-rm="time-batt">—</b></div>
+            </div>
+          </div>
+        </section>
+        <section class="rm-page" data-rm-page="control">
+          <div class="rm-grid" data-rm="controls"></div>
+          <div class="rm-card" style="margin-top:14px">
+            <div style="display:flex;justify-content:space-between;font-weight:850"><span>🔋 車載鋰電與太陽能</span><span data-rm="powerpct">—</span></div>
+            <div class="rm-bar" style="margin:12px 0"><i data-rm="powerbar" style="width:0%;background:#22c55e"></i></div>
+            <div style="color:#aeb9c6;font-weight:650" data-rm="powertext">—</div>
+          </div>
+        </section>
+        <section class="rm-page" data-rm-page="autopilot">
+          <button class="rm-big park" data-rm="ap-autopark-main">🅿 自動停車<small data-rm="ap-autopark-note">停入最近的空格</small></button>
+          <div class="rm-label">附近停車格</div>
+          <div data-rm="ap-autopark"></div>
+          <div class="rm-label">🎯 目的地</div>
+          <div class="rm-rowflex">
+            <button class="rm-btn green" data-rm-ap-dest="beach">🏖 海邊營地</button>
+            <button class="rm-btn green" data-rm-ap-dest="mountain">⛰ 山頂營地</button>
+            <button class="rm-btn green" data-rm-ap-dest="home">🏠 回家</button>
+          </div>
+          <div class="rm-label">🛑 沿路停靠</div>
+          <div class="rm-rowflex" data-rm="ap-stops"></div>
+          <div class="rm-label">🚐 行駛速度</div>
+          <div class="rm-rowflex">
+            <button class="rm-btn green" data-rm-ap-speed="slow">🐢 悠閒</button>
+            <button class="rm-btn green" data-rm-ap-speed="normal">🚐 適中</button>
+            <button class="rm-btn green" data-rm-ap-speed="fast">💨 快速</button>
+          </div>
+          <div class="rm-status" style="margin-top:16px" data-rm="ap-status">—</div>
+          <button class="rm-big go" data-rm="ap-start">▶ 開始自動駕駛</button>
+          <button class="rm-big cancel" data-rm="ap-cancel" style="display:none">✕ 取消自動駕駛，手動接管</button>
+        </section>
+      </div>
+    </div>
+    <nav class="rm-tabs">
+      <button class="rm-tab active" data-rm-tab="home">🏠<br>主畫面</button>
+      <button class="rm-tab" data-rm-tab="music">♫<br>音樂</button>
+      <button class="rm-tab" data-rm-tab="radio">📻<br>收音機</button>
+      <button class="rm-tab" data-rm-tab="nav">🧭<br>導航</button>
+      <button class="rm-tab" data-rm-tab="control">🚐<br>車控</button>
+      <button class="rm-tab" data-rm-tab="autopilot">🤖<br>自動駕駛</button>
+    </nav></div>
+<script>
+'use strict';
+/* MAZYLAB CarPlay 獨立遙控器頁（2026-12-16 Mo 要求）
+   圖碼直接連本頁：開頁即電源畫面、自動連線，不進遊戲主頁。
+   通道：MQTT over WebSocket 多 broker（主）＋ BroadcastChannel（同瀏覽器）。
+   協定與遊戲 src/carplay.ts 相同：hello/command -> ack/state。 */
+var TRACKS=[['🚲','夕陽單車道','主題曲・mowei',1],['🚐','卡撘車趣','主題曲・mowei',1],['🎸','露營輕音樂・金黃公路','CarPlay 露營音樂電台'],['🌊','海浪聲・金黃沙灘','海岸環境音'],['🐦','森林鳥鳴・松林清晨','松林環境音'],['🔥','營火劈啪・星空夜話','營火環境音'],['🌧','雨聲・帳篷夜雨','雨夜環境音'],['☕','爵士咖啡館・午後拿鐵','慢板爵士']];
+var STATIONS=[['🌐','ICRT','FM 100.7','英語流行音樂與新聞',1],['🛸','飛碟電台','FM 92.1','流行音樂與談話',1],['🎵','中廣流行網 i like radio','FM 103.3','華語流行音樂',1],['🎧','中廣音樂網 i radio','FM 96.3','西洋流行音樂',1],['🚔','警廣全國治安交通網','FM 104.9','路況與治安資訊',1],['📻','AsiaFM 亞洲電台','FM 92.7','流行音樂',1],['🎙','M Radio 全國廣播','FM 106.1','台中流行音樂台',1],['🏙','臺北廣播電台','FM 93.1','台北市政府電台',1],['🔥','Hit FM 聯播網','FM 107.7','無公開串流',0],['🎓','國立教育廣播電臺','FM 101.7','無公開串流',0],['📰','中廣新聞網','AM 657','新聞與談話',1],['🌾','中廣鄉親網','AM 585','台語節目與鄉親服務',1],['🚔','警廣臺南分臺','AM 1314','台南路況資訊',1],['🚔','警廣新竹分臺','AM 1512','新竹路況資訊',1],['🏙','臺北廣播電台','AM 1134','台北市政府電台',1],['🇹🇼','中央廣播電臺 RTI 臺灣之音','網路直播','華語新聞與文化節目',1]];
+var BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt','wss://test.mosquitto.org:8081/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'];
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function normKey(raw){if(!raw)return'';var c=String(raw).replace(/[\s-]/g,'').toUpperCase();if(/^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/.test(c))return c;if(/^[A-F0-9]{16,64}$/.test(c))return c.toLowerCase();return''}
+function detectCode(){
+  var q=new URLSearchParams(location.search);
+  var c=normKey(q.get('r')||q.get('carplay-remote')); if(c)return c;
+  var hash=location.hash.replace(/^#\/?/,'');
+  var hp=new URLSearchParams(hash.indexOf('=')>=0?hash:'');
+  c=normKey(hp.get('r')||hp.get('carplay-remote'))||normKey((hash.match(/(?:^|\/)r\/([A-Za-z0-9-]{8,64})/)||[])[1])||normKey(hash);
+  if(c)return c;
+  try{var st=JSON.parse(sessionStorage.getItem('mazy-carplay-remote-room')||'null');if(st&&st.k&&Date.now()-st.at<600000)return normKey(st.k)}catch(e){}
+  return '';
+}
+var room=detectCode();
+var root=document.getElementById('carplay-remote');
+if(room){try{sessionStorage.setItem('mazy-carplay-remote-room',JSON.stringify({k:room,at:Date.now()}))}catch(e){}}
+function q(k){return root.querySelector('[data-rm="'+k+'"]')}
+function setText(k,t){var el=q(k);if(el&&el.textContent!==t)el.textContent=t}
+var state=null,radio=null,entered=false,powerRequested=false,connected=false,lastSeq=0,lastStateAt=0,cmdSeq=0,parkSig='';
+function setStatus(text,kind){
+  root.classList.toggle('connected',kind==='ok');
+  var conn=q('conn'); if(conn){conn.textContent=kind==='ok'?'● 已連線':kind==='err'?'● 未連線':'● 連線中';conn.className='rm-conn'+(kind?' '+kind:'')}
+  var st=q('status'); if(st){st.textContent=text;st.className='rm-status'+(kind==='err'?' err':'')}
+  var retry=q('retry'); if(retry)retry.style.display=kind==='err'?'block':'none';
+  var sub=q('standby-sub');
+  if(sub&&!entered&&!powerRequested)sub.textContent=kind==='ok'?'已連線，點電源開啟 CarPlay':kind==='err'?text:'正在連回遊戲裡的 CarPlay…';
+}
+/* ---- MQTT over WebSocket（與遊戲端相同實作） ---- */
+function encStr(v){var b=new TextEncoder().encode(v);var o=new Uint8Array(2+b.length);o[0]=b.length>>8;o[1]=b.length&255;o.set(b,2);return o}
+function pkt(t,body){var n=body.length,len=[];do{var b=n%128;n=Math.floor(n/128);if(n)b|=128;len.push(b)}while(n);var o=new Uint8Array(1+len.length+body.length);o[0]=t;o.set(len,1);o.set(body,1+len.length);return o}
+function cat(ps){var o=new Uint8Array(ps.reduce(function(a,b){return a+b.length},0)),f=0;ps.forEach(function(p){o.set(p,f);f+=p.length});return o}
+var mqtt={sockets:{},buffers:{},open:{},timers:{},attempts:{},pid:1,topics:[],clientId:'mazy-cp-phone-'+Math.random().toString(36).slice(2,10),
+  openCount:function(){return Object.keys(this.open).length},
+  connect:function(topics){var self=this;this.topics=topics;BROKERS.forEach(function(u){self.connectBroker(u)});
+    setInterval(function(){Object.keys(self.open).forEach(function(u){try{self.sockets[u].send(pkt(0xc0,new Uint8Array(0)))}catch(e){}})},25000)},
+  publish:function(topic,payload){var p=pkt(0x30,cat([encStr(topic),new TextEncoder().encode(payload)])),sent=0,self=this;
+    Object.keys(this.open).forEach(function(u){var ws=self.sockets[u];if(ws&&ws.readyState===1){try{ws.send(p);sent++}catch(e){}}});return sent},
+  connectBroker:function(url){var self=this;if(this.sockets[url])return;var ws;
+    try{ws=new WebSocket(url,['mqtt'])}catch(e){this.retry(url);return}
+    ws.binaryType='arraybuffer';this.sockets[url]=ws;this.buffers[url]=new Uint8Array(0);
+    ws.onopen=function(){ws.send(pkt(0x10,cat([encStr('MQTT'),new Uint8Array([4,2,0,60]),encStr(self.clientId)])))};
+    ws.onmessage=function(e){if(!(e.data instanceof ArrayBuffer))return;var prev=self.buffers[url],m=new Uint8Array(prev.length+e.data.byteLength);m.set(prev);m.set(new Uint8Array(e.data),prev.length);self.buffers[url]=self.parse(url,m)};
+    var drop=function(){if(self.sockets[url]===ws)delete self.sockets[url];if(self.open[url]){delete self.open[url];onBrokerStatus()}self.retry(url)};
+    ws.onclose=drop;ws.onerror=function(){try{ws.close()}catch(e){drop()}}},
+  retry:function(url){var self=this;if(this.timers[url])return;var a=(this.attempts[url]||0)+1;this.attempts[url]=a;
+    this.timers[url]=setTimeout(function(){delete self.timers[url];self.connectBroker(url)},Math.min(15000,1000*Math.pow(2,Math.min(a,4)))+Math.random()*800)},
+  parse:function(url,buf){var off=0;
+    for(;;){if(buf.length-off<2)break;var mult=1,rem=0,pos=off+1,digit=0;
+      do{if(pos>=buf.length)return buf.slice(off);digit=buf[pos++];rem+=(digit&127)*mult;mult*=128;if(mult>268435456)return new Uint8Array(0)}while(digit&128);
+      if(buf.length-pos<rem)break;
+      var type=buf[off]>>4,qos=(buf[off]>>1)&3,body=buf.slice(pos,pos+rem);off=pos+rem;
+      if(type===2){if(body.length>=2&&body[1]===0){this.open[url]=1;delete this.attempts[url];
+          var pid=(this.pid++&65535)||1,parts=[new Uint8Array([pid>>8,pid&255])];
+          this.topics.forEach(function(t){parts.push(encStr(t));parts.push(new Uint8Array([0]))});
+          try{this.sockets[url].send(pkt(0x82,cat(parts)))}catch(e){}
+          onBrokerStatus();sendHello();
+        }else{try{this.sockets[url].close()}catch(e){}}}
+      else if(type===3&&body.length>=2){var tl=(body[0]<<8)|body[1],p=2+tl;if(qos>0)p+=2;
+        if(p<=body.length){try{handleEnvelope(JSON.parse(new TextDecoder().decode(body.slice(p))))}catch(e){}}}}
+    return buf.slice(off)}
+};
+var bc=null;
+try{bc=new BroadcastChannel('mazy-carplay-remote-'+room);bc.onmessage=function(e){handleEnvelope(e.data)}}catch(e){}
+function topics(){return{cmd:'mazy-cp/'+room+'/cmd',state:'mazy-cp/'+room+'/state'}}
+function sendHello(){var h=JSON.stringify({kind:'hello'});mqtt.publish(topics().cmd,h);try{if(bc)bc.postMessage({kind:'hello'})}catch(e){}}
+function onBrokerStatus(){if(connected)return;setStatus(mqtt.openCount()>0?'已連上連線通道，等待遊戲裡的 CarPlay 回應…（請確認遊戲那邊遙控器畫面開著）':'正在建立連線通道…','')}
+function handleEnvelope(env){
+  if(!env||typeof env!=='object')return;
+  if(env.kind==='state'){
+    if(typeof env.seq==='number'){if(env.seq<=lastSeq&&connected)return;lastSeq=Math.max(lastSeq,env.seq)}
+    if(!connected){connected=true;setStatus('已連線到遊戲裡的 CarPlay，用下面分頁操控全部功能。','ok')}
+    lastStateAt=Date.now();
+    if(env.state)state=env.state;
+    if(env.radio)radio=env.radio;
+    render();return;
+  }
+  if(env.kind==='ack'&&!connected){connected=true;lastStateAt=Date.now();setStatus('已連線到遊戲裡的 CarPlay，用下面分頁操控全部功能。','ok')}
+}
+function send(command){
+  if(!connected){setStatus('還沒連上遊戲，指令沒有送出。請等連線完成。','err');return}
+  var env={kind:'command',id:Date.now()+'-'+(++cmdSeq),command:command},sent=0;
+  sent+=mqtt.publish(topics().cmd,JSON.stringify(env))>0?1:0;
+  try{if(bc){bc.postMessage(env);sent++}}catch(e){}
+  if(!sent)setStatus('連線通道中斷，指令沒有送出，正在自動重連…','err');
+}
+/* ---- 靜態清單 ---- */
+q('tracks').innerHTML=TRACKS.map(function(t,i){return '<button class="rm-row" data-rm-track="'+i+'"><span style="font-size:24px">'+t[0]+'</span><span>'+(t[3]?'⭐ ':'')+esc(t[1])+'<small>'+esc(t[2])+'</small></span><span class="tail"></span></button>'}).join('');
+q('stations').innerHTML=STATIONS.map(function(s,i){return '<button class="rm-row" data-rm-station="'+i+'" '+(s[4]?'':'disabled')+'><span style="font-size:24px">'+s[0]+'</span><span>'+esc(s[1])+'<small>'+esc(s[3])+'</small></span><span class="tail">'+esc(s[2])+'</span></button>'}).join('');
+q('podcasts').innerHTML='<p style="color:#7d8ca3;font-size:13px;line-height:1.6">Podcast 節目請在車上 CarPlay 選取播放，這裡可控制播放／暫停與音量。</p>';
+q('controls').innerHTML=[['headlights','💡 車頭燈'],['interior','🛋 車內燈光'],['awning','⛱ 車邊帳'],['hazard','⚠ 雙閃警示燈'],['handbrake','🅿 手煞車'],['windowtint','🕶 車窗自動變色'],['wipers','🌧 雨刷']].map(function(d){return '<button class="rm-ctl'+(d[0]==='hazard'||d[0]==='handbrake'?' warn':'')+'" data-rm-control="'+d[0]+'">'+d[1]+'<small></small></button>'}).join('');
+q('ap-stops').innerHTML=[['familymart','🏪 全家便利商店'],['seven','🏪 7-Eleven'],['robotcafe','☕ 機器人咖啡'],['viewpoint','📸 山路觀景點']].map(function(d){return '<button class="rm-btn amber" data-rm-ap-stop="'+d[0]+'">☐ '+d[1]+'</button>'}).join('');
+/* ---- 綁定 ---- */
+function switchTab(name){
+  root.querySelectorAll('[data-rm-tab]').forEach(function(b){b.classList.toggle('active',b.dataset.rmTab===name)});
+  root.querySelectorAll('[data-rm-page]').forEach(function(p){p.classList.toggle('active',p.dataset.rmPage===name)});
+  root.scrollTop=0;
+}
+root.querySelectorAll('[data-rm-tab]').forEach(function(b){b.addEventListener('click',function(){switchTab(b.dataset.rmTab)})});
+root.querySelectorAll('[data-rm-goto]').forEach(function(b){b.addEventListener('click',function(){switchTab(b.dataset.rmGoto)})});
+root.querySelectorAll('[data-cmd]').forEach(function(b){b.addEventListener('click',function(){send({type:b.dataset.cmd})})});
+q('power').addEventListener('click',function(){entered=false;powerRequested=false;root.classList.add('standby');send({type:'power-off'})});
+q('standby-power').addEventListener('click',function(){
+  if(!connected){setStatus('還沒連上遊戲，請等連線完成再按電源。','err');return}
+  powerRequested=true;send({type:'power-on'});
+  if(state&&state.powerOn){entered=true;root.classList.remove('standby')}
+  else{var sub=q('standby-sub');if(sub)sub.textContent='CarPlay 開啟中…'}
+});
+q('retry').addEventListener('click',function(){setStatus('正在重新連線…','');sendHello()});
+var exitBtn=q('exit'); if(exitBtn)exitBtn.style.display='none';
+root.querySelectorAll('[data-rm-mode]').forEach(function(b){b.addEventListener('click',function(){send({type:'music-mode',value:b.dataset.rmMode})})});
+root.querySelectorAll('[data-rm-track]').forEach(function(b){b.addEventListener('click',function(){send({type:'music-select',value:Number(b.dataset.rmTrack)})})});
+root.querySelectorAll('[data-rm-station]').forEach(function(b){b.addEventListener('click',function(){send({type:'radio-station',value:Number(b.dataset.rmStation)})})});
+root.querySelectorAll('[data-rm-radio-tab]').forEach(function(b){b.addEventListener('click',function(){
+  root.querySelectorAll('[data-rm-radio-tab]').forEach(function(x){x.classList.toggle('active',x===b)});
+  q('stations').style.display=b.dataset.rmRadioTab==='stations'?'':'none';
+  q('podcasts').style.display=b.dataset.rmRadioTab==='podcasts'?'':'none';
+})});
+root.querySelectorAll('[data-rm-control]').forEach(function(b){b.addEventListener('click',function(){send({type:'control-'+b.dataset.rmControl})})});
+root.querySelectorAll('[data-rm-ap-dest]').forEach(function(b){b.addEventListener('click',function(){send({type:'ap-dest',value:b.dataset.rmApDest})})});
+root.querySelectorAll('[data-rm-ap-stop]').forEach(function(b){b.addEventListener('click',function(){send({type:'ap-stop',value:b.dataset.rmApStop})})});
+root.querySelectorAll('[data-rm-ap-speed]').forEach(function(b){b.addEventListener('click',function(){send({type:'ap-speed',value:b.dataset.rmApSpeed})})});
+q('ap-start').addEventListener('click',function(){send({type:state&&state.autopilot.status==='paused'?'ap-continue':'ap-start'})});
+q('ap-cancel').addEventListener('click',function(){send({type:'ap-cancel'})});
+q('ap-autopark-main').addEventListener('click',function(e){var id=e.currentTarget.dataset.parkId;if(id)send({type:'ap-autopark',value:id})});
+q('ap-autopark').addEventListener('click',function(e){var b=e.target.closest('[data-rm-park]');if(b&&!b.disabled)send({type:'ap-autopark',value:b.dataset.rmPark})});
+q('volume').addEventListener('input',function(e){send({type:'music-volume',value:Number(e.target.value)/100})});
+q('radio-volume').addEventListener('input',function(e){send({type:'radio-volume',value:Number(e.target.value)/100})});
+function seek(key,type){q(key).addEventListener('click',function(e){var r=e.currentTarget.getBoundingClientRect();send({type:type,value:(e.clientX-r.left)/r.width})})}
+seek('seekbar','music-seek');seek('radio-seekbar','radio-seek');
+/* ---- 渲染 ---- */
+function fmt(sec){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')}
+function render(){
+  var s=state; if(!s)return;
+  if(!s.powerOn){entered=false;powerRequested=false}
+  else if(powerRequested)entered=true;
+  root.classList.toggle('standby',!entered);
+  var sub=q('standby-sub');
+  if(sub&&!entered)sub.textContent=powerRequested?'CarPlay 開啟中…':s.powerOn?'車上 CarPlay 已開啟，點電源進入主畫面':'點電源開啟，進入 CarPlay 主畫面';
+  setText('home-time',s.timeText);
+  setText('home-batt','🔋 '+Math.round(s.batteryPct)+'%');
+  setText('home-track',(s.musicPlaying&&!s.musicMuted?'♪':'⏸')+' '+s.musicTitle);
+  setText('home-nav','前往 '+s.destination+'・剩 '+Math.round(s.destinationDistanceM)+' m・'+Math.round(s.speedKmh)+' km/h');
+  setText('home-ap',s.autopilot.status==='driving'?'🤖 自動駕駛中・剩餘 '+Math.round(s.autopilot.remainingM)+' m':s.autopilot.status==='paused'?'🤖 已停靠'+(s.autopilot.pausedStopName||''):'🤖 自動駕駛待命');
+  var pb=q('power'); if(pb){pb.textContent=s.powerOn?'⏻ 電源開':'⏻ 電源關';pb.classList.toggle('on',s.powerOn)}
+  setText('cover',(TRACKS[s.musicTrackIdx]||['♪'])[0]);
+  setText('track',s.musicTitle);
+  setText('artist',s.musicMuted?s.musicArtist+'・已靜音':s.musicArtist);
+  setText('elapsed',fmt(s.musicElapsedSec));setText('duration',fmt(s.musicDurationSec));
+  setText('play',s.musicMuted?'🔇':s.musicPlaying?'⏸':'▶');
+  setText('repeat',s.musicRepeat==='list'?'🔁 清單循環':s.musicRepeat==='single'?'🔂 單曲循環':'🔀 隨機播放');
+  q('progress').style.width=Math.round(s.musicProgress*100)+'%';
+  if(document.activeElement!==q('volume'))q('volume').value=String(Math.round(s.musicVolume*100));
+  root.querySelectorAll('[data-rm-mode]').forEach(function(b){b.classList.toggle('active',b.dataset.rmMode===s.musicMode)});
+  root.querySelectorAll('[data-rm-track]').forEach(function(b){var a=Number(b.dataset.rmTrack)===s.musicTrackIdx;b.classList.toggle('active',a);var t=b.querySelector('.tail');if(t)t.textContent=a?(s.musicPlaying&&!s.musicMuted?'♪ 播放中':'♪ 目前曲目'):''});
+  var r=radio;
+  if(r){
+    var station=r.stationIdx>=0?STATIONS[r.stationIdx]:null;
+    if(r.mode==='radio'&&station){setText('radio-freq',station[2]);setText('radio-name',station[0]+' '+station[1])}
+    else if(r.mode==='podcast'){setText('radio-freq','🎙 Podcast');setText('radio-name',r.episodeTitle||'')}
+    else{setText('radio-freq','— —');setText('radio-name','選一個電台或 Podcast')}
+    setText('radio-status',r.errorMsg?r.errorMsg:r.status==='loading'?'⏳ 連線中…':r.status==='playing'&&r.mode==='radio'?'🔴 LIVE 直播中・已聽 '+fmt(r.elapsedSec):r.status==='playing'?'▶ 播放中':r.status==='paused'?'⏸ 已暫停':'播收音機時音樂會自動暫停');
+    setText('radio-play',r.status==='playing'||r.status==='loading'?'⏸':'▶');
+    var wrap=q('radio-progress-wrap'),showP=r.mode==='podcast'&&r.durationSec>0;
+    wrap.style.display=showP?'flex':'none';
+    if(showP){setText('radio-elapsed',fmt(r.elapsedSec));setText('radio-duration',fmt(r.durationSec));q('radio-progress').style.width=Math.min(100,r.elapsedSec/r.durationSec*100)+'%'}
+    if(document.activeElement!==q('radio-volume'))q('radio-volume').value=String(Math.round(r.volume*100));
+    root.querySelectorAll('[data-rm-station]').forEach(function(b){b.classList.toggle('active',r.mode==='radio'&&Number(b.dataset.rmStation)===r.stationIdx)});
+  }
+  setText('location',s.locationName);setText('heading',s.headingText);
+  setText('speed',Math.round(s.speedKmh)+' km/h');setText('destination',s.destination);
+  setText('distance',Math.round(s.destinationDistanceM)+' m');
+  setText('time-batt',s.timeText+'・🔋 '+Math.round(s.batteryPct)+'%');
+  var marker=q('marker');
+  if(marker){var left=Math.max(4,Math.min(96,(s.vanX+115)/230*100));
+    var top=s.vanZ<0?18+(s.vanZ+82)/82*24:42+s.vanZ/35*30;
+    marker.style.left=left+'%';marker.style.top=Math.max(5,Math.min(90,top))+'%';
+    marker.style.transform='translate(-50%,-50%) rotate('+s.headingDeg+'deg)'}
+  var cards={headlights:[s.headlightsOn,s.headlightsOn?'已開啟':'關閉'],interior:[s.interiorLightOn,s.interiorLightOn?'已開啟':'關閉'],awning:[s.awningExtended,s.awningExtended?'已展開':'已收起'],hazard:[s.hazardOn,s.hazardOn?'閃爍中':'關閉'],handbrake:[s.handbrakeOn,s.handbrakeOn?'已拉起':'已放下'],windowtint:[s.windowTintOn,s.windowTintOn?'自動・深淺 '+s.windowTintPct+'%':'關閉'],wipers:[s.wipersOn,s.wipersOn?(s.raining?'刷動中・雨天':'刷動中'):'關閉']};
+  root.querySelectorAll('[data-rm-control]').forEach(function(b){var c=cards[b.dataset.rmControl]||[false,''];b.classList.toggle('on',c[0]);var sm=b.querySelector('small');if(sm)sm.textContent=c[1]});
+  setText('powerpct',Math.round(s.batteryPct)+'%');
+  setText('powertext',(s.solarWatts>0?'☀ 太陽能發電 +'+s.solarWatts+'W':'🌙 '+s.solarStatus)+' • 負載 '+s.loadWatts+'W');
+  q('powerbar').style.width=Math.round(s.batteryPct)+'%';
+  var ap=s.autopilot;
+  setText('ap-status',ap.reason);
+  root.querySelectorAll('[data-rm-ap-dest]').forEach(function(b){b.classList.toggle('active',b.dataset.rmApDest===ap.dest);b.disabled=ap.status!=='off'});
+  var stopLabels={familymart:'🏪 全家便利商店',seven:'🏪 7-Eleven',robotcafe:'☕ 機器人咖啡',viewpoint:'📸 山路觀景點'};
+  root.querySelectorAll('[data-rm-ap-stop]').forEach(function(b){var id=b.dataset.rmApStop,on=ap.stops.indexOf(id)>=0;
+    b.classList.toggle('active',on);b.disabled=ap.status!=='off'||!ap.stopAvailable[id];
+    b.textContent=(on?'☑':'☐')+' '+(stopLabels[id]||id)+(ap.stopAvailable[id]?'':'（不可停）')});
+  root.querySelectorAll('[data-rm-ap-speed]').forEach(function(b){b.classList.toggle('active',b.dataset.rmApSpeed===ap.speedMode)});
+  var startBtn=q('ap-start');
+  startBtn.textContent=ap.status==='paused'?'▶ 繼續自動駕駛'+(ap.nextStopName?'（下一站 '+ap.nextStopName+'）':''):ap.status==='driving'?'🤖 自動駕駛中・剩餘 '+Math.round(ap.remainingM)+' m':'▶ 開始自動駕駛';
+  startBtn.disabled=ap.status==='driving'||(ap.status==='off'&&!ap.canStart);
+  q('ap-cancel').style.display=ap.status==='off'?'none':'block';
+  var nearest=null;ap.autoPark.forEach(function(x){if(!nearest&&!x.occupied)nearest=x});
+  var sig=ap.status+'|'+ap.autoParkNote+'|'+ap.autoPark.map(function(x){return x.id+':'+(x.occupied?1:0)+':'+Math.round(x.distM/5)}).join(',');
+  if(sig!==parkSig){parkSig=sig;var mainBtn=q('ap-autopark-main');
+    mainBtn.disabled=ap.status!=='off'||!nearest;mainBtn.dataset.parkId=nearest?nearest.id:'';
+    mainBtn.innerHTML=nearest&&ap.status==='off'?'🅿 自動停車 — 停入最近空格<small>'+esc(nearest.label)+'・'+nearest.distM+'m</small>':'🅿 自動停車<small>'+esc(ap.autoParkNote)+'</small>';
+    q('ap-autopark').innerHTML=ap.autoPark.length?ap.autoPark.map(function(x){return '<button class="rm-row" data-rm-park="'+esc(x.id)+'" '+(x.occupied||ap.status!=='off'?'disabled':'')+'><span>🅿 '+esc(x.label)+'</span><span class="tail">'+x.distM+'m'+(x.occupied?'・已有車':'')+'</span></button>'}).join(''):'<p style="color:#fde68a;font-weight:750">'+esc(ap.autoParkNote)+'</p>';
+  }
+}
+/* ---- 啟動 ---- */
+if(!room){
+  setStatus('這個遙控器連結不完整，請重新開啟遊戲 CarPlay「遙控器」畫面的圖碼。','err');
+}else{
+  setStatus('正在連回遊戲裡的 CarPlay…','');
+  mqtt.connect([topics().state]);
+  sendHello();
+  setInterval(function(){
+    if(connected&&lastStateAt&&Date.now()-lastStateAt>15000){
+      connected=false;lastSeq=0;setStatus('與遊戲的連線中斷，正在自動重連…','err');
+    }
+    if(!connected)sendHello();
+  },4000);
+  setTimeout(function(){
+    if(!connected)setStatus('還沒連上，正在自動重連…請確認遊戲還開著、CarPlay「遙控器」畫面開著，兩邊都有網路。','err');
+  },15000);
+}
+
+</script>
+</body>
+</html>
