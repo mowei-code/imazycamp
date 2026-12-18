@@ -112,7 +112,7 @@ export const storeProductPos = (store: HighwayStoreDef, i: number): THREE.Vector
       [21.28, 1.55, -0.4], // noodle 中央貨架
       [27.3, 1.45, 3.04],  // coffee_cup FamiCafe 咖啡機
       [23.12, 1.55, -0.4], // snack 中央貨架
-      [15.76, 1.05, 1.75], // icecream 冷凍櫃
+      [15.8, 1.0, 5.0], // icecream 小紅冰櫃（靠北牆，不擋動線）
     ];
     const [u, y, dz] = fmSpots[i] ?? fmSpots[0];
     return new THREE.Vector3(HIGHWAY_X + store.side * u, JOURNEY_FLOOR_Y + y, store.z + dz * STORE_GLB_WIDE);
@@ -126,7 +126,7 @@ export const storeProductPos = (store: HighwayStoreDef, i: number): THREE.Vector
       [21.28, 1.55, -0.74], // noodle 中央貨架
       [16.04, 1.45, -3.59], // coffee_cup 咖啡機
       [23.12, 1.55, -0.74], // snack 中央貨架
-      [24.5, 1.05, 3.59],   // icecream 冷凍櫃
+      [15.8, 1.0, -5.0],   // icecream 小紅冰櫃（靠南牆）
     ];
     const [u, y, dz] = svSpots[i] ?? svSpots[0];
     return new THREE.Vector3(HIGHWAY_X + store.side * u, JOURNEY_FLOOR_Y + y, store.z + dz * STORE_GLB_WIDE);
@@ -1545,6 +1545,9 @@ export class JourneySystem {
   public purchased = new Map<string, number>();
   private shopEl: HTMLDivElement;
   private shopOpenStore: string | null = null;
+  /** 購物籃（storeId -> 商品id -> 數量）：白點/選單先加籃，櫃檯結帳才入庫存。 */
+  public carts = new Map<string, Map<string, number>>();
+  private lastReceipt = '';
   private storeSignMats: THREE.MeshStandardMaterial[] = [];
   private robotWaveArm: THREE.Group | null = null;
   private brewArm: THREE.Group | null = null;
@@ -3861,13 +3864,13 @@ export class JourneySystem {
     const zoneTags: [string, number, number, string][] = fm
       ? [
           ['🥤 飲料冰箱', 15.0, -4.83, 'rgba(20,80,160,0.92)'],
-          ['🍦 冰品冷凍櫃', 15.76, 1.75, 'rgba(180,30,40,0.92)'],
+          ['🍦 冰品紅冰櫃', 15.8, 5.0, 'rgba(180,30,40,0.92)'],
           ['☕ FamiCafe 咖啡', 27.3, 3.04, 'rgba(90,55,25,0.92)'],
           ['🍙 飯糰・泡麵', 21.28, -0.4, 'rgba(0,110,60,0.92)'],
         ]
       : [
           ['🥤 飲料冰箱', 28.32, -0.18, 'rgba(20,80,160,0.92)'],
-          ['🍦 冰品冷凍櫃', 24.5, 3.59, 'rgba(180,30,40,0.92)'],
+          ['🍦 冰品紅冰櫃', 15.8, -5.0, 'rgba(180,30,40,0.92)'],
           ['☕ 咖啡機', 16.04, -3.59, 'rgba(90,55,25,0.92)'],
           ['🍙 飯糰・泡麵', 21.28, -0.74, 'rgba(200,90,10,0.92)'],
         ];
@@ -3879,6 +3882,22 @@ export class JourneySystem {
     // 門口地墊。店前不放盆栽：z=±7.5 正落在內側停車格內擋車
     // （2026-12-17 Mo：停車格都有花盆無法停車，本來沒有），已移除。
     box(g, 1.7, 0.04, 5.2, dir * 5.9, 0.1, 0, 0x3a4356, { cast: false });
+    // 小紅冰櫃（2026-12-18 Mo 移除白色大冰櫃後）：靠北牆前段，
+    // 冰淇淋購買白點對齊這裡，體積小不擋入口與走道動線。
+    {
+      const fz = fm ? 6.9 : -6.9;
+      roundedBox(g, 1.0, 0.82, 2.2, dir * 2.2, 0.43, fz, 0xc0272d, { radius: 0.06, rough: 0.42 });
+      box(g, 0.88, 0.05, 2.02, dir * 2.2, 0.86, fz, 0xeaf6fb, { cast: false });
+      for (let i = 0; i < 5; i++)
+        buildStoreProduct(g, STORE_PRODUCTS[5], dir * 2.2, 0.88, fz - 0.75 + i * 0.38, dir, 0.5);
+      const fg = box(g, 0.94, 0.04, 2.08, dir * 2.2, 1.18, fz, 0xbfe3f2, { material: glassMat, cast: false });
+      fg.receiveShadow = false;
+      box(g, 1.02, 0.07, 0.09, dir * 2.2, 1.2, fz - 1.08, 0xf5f2ea);
+      box(g, 1.02, 0.07, 0.09, dir * 2.2, 1.2, fz + 1.08, 0xf5f2ea);
+      box(g, 0.09, 0.07, 2.24, dir * 1.72, 1.2, fz, 0xf5f2ea);
+      box(g, 0.09, 0.07, 2.24, dir * 2.68, 1.2, fz, 0xf5f2ea);
+      box(g, 0.05, 0.3, 1.9, dir * 2.72, 0.5, fz, 0xffffff, { cast: false });
+    }
     // 店內海報牆（2026-12-17 Mo 提供圖片）：貼側牆前段，不遮商品與門口
     {
       const posterTex = new THREE.TextureLoader().load(
@@ -4355,6 +4374,46 @@ export class JourneySystem {
     return prod;
   }
 
+  public cartOf(storeId: string): Map<string, number> {
+    let c = this.carts.get(storeId);
+    if (!c) { c = new Map(); this.carts.set(storeId, c); }
+    return c;
+  }
+  public cartTotals(storeId: string): { count: number; total: number } {
+    let count = 0, total = 0;
+    for (const [id, n] of this.cartOf(storeId)) {
+      const prod = ALL_STORE_PRODUCTS.find((p) => p.id === id);
+      if (prod) { count += n; total += prod.price * n; }
+    }
+    return { count, total };
+  }
+  /** 加進購物籃（每樣上限 9，避免連點誤買爆量）。 */
+  public addToCart(storeId: string, productId: string, delta = 1): StoreProductDef | null {
+    const prod = ALL_STORE_PRODUCTS.find((p) => p.id === productId);
+    if (!prod) return null;
+    const cart = this.cartOf(storeId);
+    const next = Math.max(0, Math.min(9, (cart.get(productId) ?? 0) + delta));
+    if (next === 0) cart.delete(productId); else cart.set(productId, next);
+    if (this.shopOpenStore) this.renderShop();
+    return prod;
+  }
+  /** 櫃檯結帳：籃內商品一次入車上庫存，回傳收據文字；空籃回 null。 */
+  public checkout(storeId: string): string | null {
+    const { count, total } = this.cartTotals(storeId);
+    if (!count) return null;
+    const lines: string[] = [];
+    for (const [id, n] of this.cartOf(storeId)) {
+      const prod = ALL_STORE_PRODUCTS.find((p) => p.id === id)!;
+      this.purchased.set(id, (this.purchased.get(id) ?? 0) + n);
+      lines.push(`${prod.icon}${prod.label}×${n}`);
+    }
+    this.cartOf(storeId).clear();
+    const store = HIGHWAY_STORES.find((s) => s.id === storeId);
+    this.lastReceipt = `🧾 ${store?.shortName ?? ''}結帳完成：${lines.join('、')}，共 ${count} 樣 NT$${total}，已放進車上庫存`;
+    if (this.shopOpenStore) this.renderShop();
+    return this.lastReceipt;
+  }
+
   public purchasedSummary(): string {
     return ALL_STORE_PRODUCTS
       .filter((p) => (this.purchased.get(p.id) ?? 0) > 0)
@@ -4391,31 +4450,57 @@ export class JourneySystem {
   private renderShop(): void {
     const store = HIGHWAY_STORES.find((s) => s.id === this.shopOpenStore);
     if (!store) return;
+    const cafe = store.kind === 'cafe';
+    const { count, total } = this.cartTotals(store.id);
     const rows = store.products.map((prod) => {
       const owned = this.purchased.get(prod.id) ?? 0;
-      return `<button type="button" data-shop-buy="${prod.id}" style="display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 14px;border:1px solid rgba(255,240,200,.4);border-radius:14px;background:rgba(255,248,234,.1);color:#fff6e0;font:700 17px sans-serif;cursor:pointer;touch-action:manipulation;text-align:left">` +
+      const inCart = this.cartOf(store.id).get(prod.id) ?? 0;
+      const qty = cafe ? '' :
+        `<span style="display:flex;align-items:center;gap:6px;flex:none">` +
+        `<button type="button" data-shop-dec="${prod.id}" aria-label="減少${prod.label}" style="width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,240,200,.7);background:transparent;color:#fff6e0;font:800 22px/1 sans-serif;cursor:pointer;touch-action:manipulation">−</button>` +
+        `<span style="min-width:26px;text-align:center;font-size:19px">${inCart}</span>` +
+        `<button type="button" data-shop-inc="${prod.id}" aria-label="加入${prod.label}" style="width:44px;height:44px;border-radius:50%;border:none;background:#2e9e7b;color:#fff;font:800 22px/1 sans-serif;cursor:pointer;touch-action:manipulation">＋</button></span>`;
+      return `<div style="display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 14px;border:1px solid rgba(255,240,200,.4);border-radius:14px;background:rgba(255,248,234,.1);color:#fff6e0;font:700 17px sans-serif;text-align:left;box-sizing:border-box">` +
         `<span style="font-size:28px">${prod.icon}</span><span style="flex:1">${prod.label}` +
         (owned ? `<span style="display:block;font-size:13px;color:#a8f0c8">已買 ${owned} 份（在車上庫存）</span>` : '') +
-        `</span><span>NT$${prod.price}</span><span style="background:#2e9e7b;border-radius:999px;padding:8px 16px">買</span></button>`;
+        (inCart ? `<span style="display:block;font-size:13px;color:#ffe1a8">購物籃 ${inCart} 份</span>` : '') +
+        `</span><span>NT$${prod.price}</span>${qty}` +
+        (cafe ? `<button type="button" data-shop-buy="${prod.id}" style="background:#2e9e7b;border:none;border-radius:999px;padding:12px 18px;color:#fff;font:700 16px sans-serif;cursor:pointer;touch-action:manipulation">點一杯</button>` : '') +
+        `</div>`;
     }).join('');
+    const footer = cafe ? '' :
+      `<div style="flex:none;padding:10px 20px 18px;border-top:1px solid rgba(255,240,200,.35)">` +
+      (this.lastReceipt ? `<div style="padding-bottom:8px;color:#a8f0c8;font:700 15px sans-serif">${this.lastReceipt}</div>` : '') +
+      `<div style="display:flex;align-items:center;gap:12px">` +
+      `<div style="flex:1;font:800 18px sans-serif">🧺 購物籃 ${count} 樣・NT$${total}</div>` +
+      `<button id="journey-shop-checkout" type="button" ${count ? '' : 'disabled'} style="min-height:52px;padding:12px 26px;border:none;border-radius:999px;background:${count ? '#2e9e7b' : 'rgba(255,255,255,.25)'};color:#fff;font:800 18px sans-serif;cursor:${count ? 'pointer' : 'default'};touch-action:manipulation">🧾 結帳</button></div></div>`;
     this.shopEl.innerHTML =
       `<div style="flex:none;display:flex;align-items:center;gap:10px;padding:16px 20px 8px">` +
       `<div style="font-size:23px;font-weight:800;flex:1">🏪 ${store.name}</div>` +
       `<button id="journey-shop-close" type="button" aria-label="關閉購物選單" style="width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,240,200,.75);background:rgba(255,246,224,.16);color:#fff6e0;font:700 20px/1 sans-serif;cursor:pointer;touch-action:manipulation">✕</button></div>` +
-      `<div style="flex:none;padding:0 20px 10px;color:#ffffff">點商品就買進車上庫存，到營地可以吃。也可以白點指貨架商品直接買。</div>` +
-      `<div style="flex:1;min-height:0;display:grid;gap:10px;padding:4px 20px 18px;overflow-y:auto;align-content:start">${rows}</div>`;
+      `<div style="flex:none;padding:0 20px 10px;color:#ffffff">${cafe ? '點一杯，機器人現做。也可以白點指檯面咖啡杯直接點。' : '用 ＋／− 把商品放進購物籃，在這裡結帳才會進車上庫存；也可以白點指貨架商品加入購物籃，再回櫃檯結帳。'}</div>` +
+      `<div style="flex:1;min-height:0;display:grid;gap:10px;padding:4px 20px 18px;overflow-y:auto;align-content:start">${rows}</div>` + footer;
     this.shopEl.querySelector('#journey-shop-close')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.closeShop();
     });
-    this.shopEl.querySelectorAll<HTMLButtonElement>('button[data-shop-buy]').forEach((btn) => {
-      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
-      btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const prod = this.buyProduct(btn.dataset.shopBuy!);
-        if (prod) this.showSubtitle(`${prod.icon} 買了${prod.label} NT$${prod.price} — 放進車上庫存`, 3000);
+    const wire = (sel: string, fn: (id: string) => void) => {
+      this.shopEl.querySelectorAll<HTMLButtonElement>(sel).forEach((btn) => {
+        btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        btn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+        btn.addEventListener('click', (e) => { e.stopPropagation(); fn(btn.dataset.shopInc ?? btn.dataset.shopDec ?? btn.dataset.shopBuy!); });
       });
+    };
+    wire('button[data-shop-inc]', (id) => { this.lastReceipt = ''; this.addToCart(store.id, id, 1); });
+    wire('button[data-shop-dec]', (id) => this.addToCart(store.id, id, -1));
+    wire('button[data-shop-buy]', (id) => {
+      const prod = this.buyProduct(id);
+      if (prod) this.showSubtitle(`${prod.icon} 買了${prod.label} NT$${prod.price} — 放進車上庫存`, 3000);
+    });
+    this.shopEl.querySelector('#journey-shop-checkout')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const receipt = this.checkout(store.id);
+      if (receipt) this.showSubtitle(receipt, 4600);
     });
   }
 
@@ -4481,6 +4566,8 @@ export class JourneySystem {
     this.reselectBtnEl.style.display = 'none';
     this.loaded.clear();
     this.purchased.clear();
+    this.carts.clear();
+    this.lastReceipt = '';
     this.closeShop();
     this.doorOpening = false;
     this.doorOpen01 = 0;
@@ -5092,9 +5179,9 @@ export class JourneySystem {
         if (Math.abs(pz - store.z) > 26) continue;
         store.products.forEach((prod, i) => {
           cands.push({
-            id: `buy:${prod.id}`,
-            label: `買${prod.icon}${prod.label} NT$${prod.price}（${store.shortName}）`,
-            pos: storeProductPos(store, i), radius: 0.85, maxDist: 7,
+            id: `buy:${store.id}:${prod.id}`,
+            label: store.kind === 'cafe' ? `點${prod.icon}${prod.label} NT$${prod.price}（${store.shortName}）` : `加入購物籃 ${prod.icon}${prod.label} NT$${prod.price}（${store.shortName}）`,
+            pos: storeProductPos(store, i), radius: 1.15, maxDist: 9,
           });
         });
         if (store.kind === 'cafe') {
@@ -5106,11 +5193,11 @@ export class JourneySystem {
         }
         cands.push({
           id: `shop:${store.id}`,
-          label: store.kind === 'cafe' ? `跟 MAZY 機器人點咖啡` : `在${store.name}櫃檯結帳買東西`,
+          label: store.kind === 'cafe' ? `跟 MAZY 機器人點咖啡` : (() => { const t = this.cartTotals(store.id); return t.count ? `在${store.name}櫃檯結帳（籃內 ${t.count} 樣 NT$${t.total}）` : `在${store.name}櫃檯購物結帳`; })(),
           pos: store.kind === 'cafe'
             ? new THREE.Vector3(HIGHWAY_X + store.side * 15.2, JOURNEY_FLOOR_Y + 1.5, store.z + 4.8)
             : store.id === 'familymart'
-              ? new THREE.Vector3(HIGHWAY_X + store.side * 14.93, JOURNEY_FLOOR_Y + 1.3, store.z - 3.5)
+              ? new THREE.Vector3(HIGHWAY_X + store.side * 14.93, JOURNEY_FLOOR_Y + 1.3, store.z - 3.5 * STORE_GLB_WIDE)
               : new THREE.Vector3(HIGHWAY_X + store.side * 16.22, JOURNEY_FLOOR_Y + 1.3, store.z + 4.19),
           radius: 1.1, maxDist: 8,
         });
@@ -5127,8 +5214,10 @@ export class JourneySystem {
       let nearScore = Infinity;
       for (const c of cands) {
         const d = Math.hypot(px - c.pos.x, pz - c.pos.z);
-        if (d >= 2.6) continue;
-        if (d < nearScore) { nearScore = d; near = c; }
+        if (d >= 3.4) continue;
+        // 商品優先於櫃檯：站在商品旁先出購買指令，不被櫃檯搶走
+        const score = d + (c.id.startsWith('shop:') ? 0.8 : 0);
+        if (score < nearScore) { nearScore = score; near = c; }
       }
       return near ? { id: near.id, label: near.label } : null;
     }
@@ -5314,15 +5403,12 @@ export class JourneySystem {
         // 完全沒擋）。雙面貨架成對合併，u 向延伸到後牆前 17.3..27.7。
         for (const [rz, hl] of [[4.97, 0.95], [1.72, 0.95], [-1.72, 0.95], [-4.35, 0.45]] as const)
           box(gx - dir * 4.5, gz + rz, 5.2, hl, '商品貨架');
-        // 走道端架堆貨（綠色堆箱，截圖前景）與後段座位區
-        box(gx + dir * 3.0, gz + 3.35, 0.65, 0.45, '端架堆貨');
-        box(gx + dir * 3.2, gz - 3.35, 0.7, 0.45, '端架堆貨');
-        box(gx - dir * 7.0, gz + 6.45, 2.4, 0.62, '咖啡座位區');
+        // 2026-12-18 Mo：高堆端架／白大冰櫃／木桌藍椅／灰背板已移除，
+        // 對應碰撞一併拿掉，入口與走道端、座位區動線全開。
         box(gx - dir * 2.96, gz - 5.9, 5.93, 0.85, '飲料冰櫃');
-        box(gx + dir * 3.1, gz + 3.08 * STORE_GLB_WIDE, 0.75, 1.9 * STORE_GLB_WIDE, '紅冰櫃');
+        box(gx + dir * 2.2, gz + 6.9, 0.55, 1.15, '紅冰櫃');
         box(gx + dir * 2.8, gz - 3.5 * STORE_GLB_WIDE, 1.6, 1.47 * STORE_GLB_WIDE, '櫃檯');
         box(gx - dir * 9.5, gz + 1.9 * STORE_GLB_WIDE, 0.58, 3.6 * STORE_GLB_WIDE, '咖啡熟食櫃檯');
-        circ(gx - dir * 6.96, gz + 2.58 * STORE_GLB_WIDE, 0.85, '咖啡桌椅');
         circ(gx + dir * 1.9, gz - 3.5 * STORE_GLB_WIDE, 0.42, '機器人店員');
         // 店前盆栽已移除（擋停車格，2026-12-17 Mo），不留碰撞
       } else if (store.id === 'seven') {
@@ -5335,11 +5421,10 @@ export class JourneySystem {
         for (const rz of [-3.22, -0.74, 1.75])
           box(gx - dir * 3.37, gz + rz * STORE_GLB_WIDE, 4.05, 0.44 * STORE_GLB_WIDE, '商品貨架');
         box(gx - dir * 10.32, gz - 0.18 * STORE_GLB_WIDE, 0.62, 3.4 * STORE_GLB_WIDE, '飲料冰櫃');
-        box(gx - dir * 6.5, gz + 3.59 * STORE_GLB_WIDE, 0.69, 1.24 * STORE_GLB_WIDE, '紅冰櫃');
+        box(gx + dir * 2.2, gz - 6.9, 0.55, 1.15, '紅冰櫃'); // 白大冰櫃/端堆/桌椅已移除，碰撞同步拿掉
         box(gx + dir * 1.78, gz + 4.19 * STORE_GLB_WIDE, 0.92, 0.97 * STORE_GLB_WIDE, '櫃檯');
         box(gx - dir * 2.6, gz + 4.05 * STORE_GLB_WIDE, 1.2, 1.1 * STORE_GLB_WIDE, '熟食櫃檯');
         box(gx + dir * 1.96, gz - 3.91 * STORE_GLB_WIDE, 0.58, 1.01 * STORE_GLB_WIDE, '咖啡櫃檯');
-        circ(gx - dir * 7.88, gz - 1.93 * STORE_GLB_WIDE, 0.8, '咖啡桌椅');
         // 幾何實測補漏：門邊南側機台堆、後牆冰箱前堆貨
         box(gx + dir * 2.0, gz - 5.5, 1.0, 0.9, '店內機台');
         box(gx - dir * 8.3, gz - 3.0, 0.7, 0.9, '冰箱前堆貨');

@@ -1041,6 +1041,11 @@ async function bootstrap(): Promise<void> {
   /** 靠近前門點按：門打開後直接坐上駕駛座／副駕，坐下門自動關上。 */
   const enterFrontDoor = (side: FrontDoorSide) => {
     if (state.mode !== 'walking' || pendingFrontDoor) return;
+    // 未結帳購物籃提醒（不擋上車，籃子保留回店可續結）
+    for (const st of HIGHWAY_STORES) {
+      const t = journey.cartTotals(st.id);
+      if (t.count) hud.showToast(`🧺 ${st.shortName}購物籃還有 ${t.count} 樣 NT$${t.total} 未結帳 — 回櫃檯結帳才會進庫存`, 4200);
+    }
     cancelPendingSlidingDoor();
     van.setFrontDoorOpen(side, true);
     pendingFrontDoor = { side, stage: 'enter' };
@@ -3943,10 +3948,20 @@ async function bootstrap(): Promise<void> {
       if (journey.allLoaded()) journey.showSubtitle('勾選器材全部裝好了，上車出發！🚐💨', 4600);
     } else if (aim.id.startsWith('buy:')) {
       heroActionPose = 'shop'; heroActionUntil = elapsed + 2.6;
-      const prod = journey.buyProduct(aim.id.slice(4));
-      if (prod) {
-        audio.playPickup();
-        hud.showToast(`${prod.icon} 買了${prod.label} NT$${prod.price} — 放進車上庫存，到營地可以吃`, 3000);
+      const [, storeId, productId] = aim.id.split(':');
+      if (storeId === 'robotcafe') {
+        const prod = journey.buyProduct(productId);
+        if (prod) {
+          audio.playPickup();
+          hud.showToast(`${prod.icon} 點了${prod.label} NT$${prod.price} — 機器人現做，放進車上庫存`, 3000);
+        }
+      } else {
+        const prod = journey.addToCart(storeId, productId);
+        if (prod) {
+          audio.playPickup();
+          const t = journey.cartTotals(storeId);
+          hud.showToast(`🧺 ${prod.icon}${prod.label} 已加入購物籃（${t.count} 樣 NT$${t.total}）— 到櫃檯結帳`, 3200);
+        }
       }
     } else if (aim.id === 'cafe:sit') {
       heroActionPose = 'coffee'; heroActionUntil = elapsed + 6;
