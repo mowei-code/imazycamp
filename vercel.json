@@ -1,0 +1,5 @@
+{
+  "buildCommand": "node scripts/restore-assets.mjs && npm run build",
+  "outputDirectory": "dist",
+  "framework": "vite"
+}
