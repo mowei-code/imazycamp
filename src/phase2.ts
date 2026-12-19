@@ -502,7 +502,7 @@ export class Phase2Scenery {
 
     // --- 兩端營地停車位：白線框＋P＋角落三角錐 ---
     this.addParkingSpot(BEACH_PARK_POS.x, BEACH_PARK_POS.z, 0.5);
-    this.addParkingSpot(MOUNTAIN_PARK.x, MOUNTAIN_PARK.z, 0.55, false); // 山頂平地停車區：只留白線，不放三角錐
+    this.addParkingSpot(MOUNTAIN_PARK.x, MOUNTAIN_PARK.z, 0, false); // 山頂平地停車區：車頭朝北順泥土路進格，只留白線
 
     // --- 抵達引導箭頭（琥珀色浮動錐＋地面光圈，main 控制顯示目標）---
     const cone = new THREE.Mesh(
@@ -573,14 +573,21 @@ export class Phase2Scenery {
     this.group.add(grp);
   }
 
+  /** 沙灘停車位四角三角錐座標（建模與碰撞共用，避免人車穿錐）。 */
+  private beachConePositions(): { x: number; z: number }[] {
+    const yaw = 0.5;
+    return ([[-3.8, -5.0], [3.8, -5.0], [-3.8, 5.0], [3.8, 5.0]] as const).map(([ox, oz]) => ({
+      x: BEACH_PARK_POS.x + ox * Math.cos(yaw) + oz * Math.sin(yaw),
+      z: BEACH_PARK_POS.z - ox * Math.sin(yaw) + oz * Math.cos(yaw),
+    }));
+  }
+
   private addParkingSpot(x: number, z: number, yaw: number, cones = true): void {
     const y = getTerrainHeight(x, z);
     this.addParkingMarking(x, z, y + 0.045, yaw, 'P'); // 貼地標線，車輪不陷
     if (!cones) return;
-    // 角落三角錐（橘白）
-    for (const [ox, oz] of [[-1.9, -3.4], [1.9, -3.4], [-1.9, 3.4], [1.9, 3.4]] as const) {
-      const cx = x + ox * Math.cos(yaw) + oz * Math.sin(yaw);
-      const cz = z - ox * Math.sin(yaw) + oz * Math.cos(yaw);
+    // 角落三角錐（橘白）；座標與 getObstacles 共用同一份。
+    for (const { x: cx, z: cz } of this.beachConePositions()) {
       const cy = getTerrainHeight(cx, cz);
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.55, 12), std('#e8641c', 0.7));
       cone.position.set(cx, cy + 0.28, cz);
@@ -598,6 +605,7 @@ export class Phase2Scenery {
       { x: VIEWPOINT_SIGN.x, z: VIEWPOINT_SIGN.z, radius: 0.22, label: '觀景點木牌' },
       { x: VIEWPOINT_PARK.x + 5.4, z: VIEWPOINT_PARK.z - 1.5, radius: 0, hw: 0.32, hl: 0.98, label: '長椅' },
       { x: VIEWPOINT_PARK.x + 7.1, z: VIEWPOINT_PARK.z, radius: 0, hw: 0.14, hl: 4.2, label: '觀景護欄' },
+      ...this.beachConePositions().map((pt) => ({ ...pt, radius: 0.24, label: '停車格三角錐' })),
     ];
     for (const frac of [0.25, 0.5, 0.75]) {
       const pt = milestoneSignPos(frac);

@@ -121,7 +121,21 @@ export interface CarPlayOverlayState {
   destinationDistanceM: number;
   vanX: number;
   vanZ: number;
+  /** 接近自動停車場時的閃爍提示（家前＋四座收費充電場）；不在附近為 null。 */
+  nearbyParking: {
+    id: string;
+    name: string;
+    distanceM: number;
+    available: number;
+    charging: boolean;
+  } | null;
   autopilot: AutopilotOverlayState;
+}
+
+/** 附近自動停車場提示文字（大面板／遙控器／儀表小螢幕共用同一句）。 */
+export function nearbyParkingText(alert: CarPlayOverlayState['nearbyParking']): string {
+  if (!alert) return '';
+  return `🅿 附近有自動停車場：${alert.name}・${Math.round(alert.distanceM)}m・空位 ${alert.available} 格${alert.charging ? '・⚡充電' : ''}`;
 }
 
 /** 自動駕駛設定頁狀態（main.ts 每幀餵入，與儀表按鈕／狀態列同一份）。 */
@@ -264,6 +278,10 @@ const STYLE = `
 .cp-autopark-stall:disabled{opacity:.45;cursor:default;border-color:rgba(255,255,255,.2);background:#252c37}
 .cp-autopark-stall:active:not(:disabled){transform:scale(.97)}
 .cp-autopark-empty{color:#fde68a;font-size:16px;font-weight:750;padding:6px 2px}
+/* 接近自動停車場閃爍提示：固定在 CarPlay 大面板上方，不推擠控制項。 */
+.cp-parking-alert{position:fixed;top:max(12px,env(safe-area-inset-top));left:calc(50% + 72px);transform:translateX(-50%);z-index:95;width:min(700px,calc(94vw - 144px));box-sizing:border-box;display:none;pointer-events:none;text-align:center;border:2.5px solid #fbbf24;border-radius:18px;padding:10px 16px;font-size:clamp(16px,2.6vw,22px);line-height:1.35;font-weight:950;color:#fff7d6;background:rgba(120,72,10,.96);box-shadow:0 14px 42px rgba(0,0,0,.5);animation:cp-parking-flash .9s ease-in-out infinite alternate}
+.cp-parking-alert.show{display:block}
+@keyframes cp-parking-flash{from{background:rgba(120,72,10,.96);border-color:#fbbf24;box-shadow:0 0 0 rgba(251,191,36,0)}to{background:rgba(2,105,161,.97);border-color:#7dd3fc;box-shadow:0 0 34px rgba(56,189,248,.85)}}
 /* 遙控器圖碼選單：電源鍵旁「遙控器」，點開跳出圖碼。 */
 .cp-navbtn.remote{background:#0c2a42;color:#bae6fd;border:1.5px solid #38bdf8}
 .cp-navbtn.remote.connected{background:#14532d;color:#bbf7d0;border-color:#4ade80}
@@ -696,6 +714,7 @@ export class CarPlayOverlayUI {
     this.root = document.createElement('div');
     this.root.id = 'carplay-overlay';
     this.root.innerHTML = `
+      <div class="cp-parking-alert" data-cp="parking-alert" role="status" aria-live="polite"></div>
       <div class="cp-panel" role="dialog" aria-label="CarPlay">
         <div class="cp-rail">
           <div class="cp-time" data-cp="time">--:--</div>
@@ -890,6 +909,12 @@ export class CarPlayOverlayUI {
     this.state = state;
     // 手機遙控器連著時，即使大面板關著也要即時同步狀態給手機。
     this.broadcastRemoteState(false);
+    const parkingAlert = this.root.querySelector<HTMLElement>('[data-cp="parking-alert"]');
+    if (parkingAlert) {
+      const text = nearbyParkingText(state.nearbyParking);
+      if (parkingAlert.textContent !== text) parkingAlert.textContent = text;
+      parkingAlert.classList.toggle('show', !!text);
+    }
     if (!this.isOpen()) return;
     const set = (key: string, text: string) => {
       const el = this.root.querySelector(`[data-cp="${key}"]`);
@@ -1739,6 +1764,9 @@ const REMOTE_STYLE = `
 .rm-status{background:#1b222d;border-radius:14px;padding:11px 14px;font-size:14px;font-weight:750;color:#bae6fd;margin-bottom:12px;line-height:1.55}
 .rm-status.err{background:#7f1d1d;color:#fecaca}
 .rm-retry{display:none;width:100%;border:0;border-radius:14px;background:#0284c7;color:#fff;padding:14px;font-size:16px;font-weight:850;cursor:pointer;margin-bottom:12px;min-height:54px}
+.rm-parking-alert{display:none;text-align:center;border:2.5px solid #fbbf24;border-radius:16px;padding:13px 14px;margin-bottom:12px;font-size:18px;line-height:1.45;font-weight:950;color:#fff7d6;background:rgba(120,72,10,.96);animation:rm-parking-flash .9s ease-in-out infinite alternate}
+.rm-parking-alert.show{display:block}
+@keyframes rm-parking-flash{from{background:rgba(120,72,10,.96);border-color:#fbbf24;box-shadow:0 0 0 rgba(251,191,36,0)}to{background:rgba(2,105,161,.97);border-color:#7dd3fc;box-shadow:0 0 30px rgba(56,189,248,.85)}}
 .rm-page{display:none}.rm-page.active{display:block}
 /* 開啟圖碼先顯示電源開關畫面，開啟才進 CarPlay 主畫面 */
 #carplay-remote.standby .rm-main,#carplay-remote.standby .rm-tabs,#carplay-remote.standby .rm-power,#carplay-remote.standby .rm-status{display:none}
@@ -1843,6 +1871,7 @@ export function initCarPlayRemoteMode(overrideCode?: string): boolean {
       </div>
       <div class="rm-status" data-rm="status">正在連回遊戲裡的 CarPlay…</div>
       <button class="rm-retry" data-rm="retry">↻ 重新連線</button>
+      <div class="rm-parking-alert" data-rm="parking-alert" role="status" aria-live="polite"></div>
       <div class="rm-standby">
         <div class="rm-standby-title">🚐 MAZYLAB CarPlay</div>
         <button class="rm-standby-power" data-rm="standby-power" aria-label="開啟 CarPlay 電源">⏻</button>
@@ -2352,6 +2381,12 @@ class CarPlayRemoteClient {
     if (!s.powerOn) { this.entered = false; this.powerRequested = false; }
     else if (this.powerRequested) this.entered = true;
     this.root.classList.toggle('standby', !this.entered);
+    const parkingAlert = this.q('parking-alert');
+    if (parkingAlert) {
+      const text = nearbyParkingText(s.nearbyParking);
+      if (parkingAlert.textContent !== text) parkingAlert.textContent = text;
+      parkingAlert.classList.toggle('show', !!text);
+    }
     const standbySub = this.q('standby-sub');
     if (standbySub && !this.entered) {
       standbySub.textContent = this.powerRequested

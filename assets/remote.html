@@ -19,6 +19,9 @@ html,body{margin:0;padding:0;background:#0b1018}
 .rm-status{background:#1b222d;border-radius:14px;padding:11px 14px;font-size:14px;font-weight:750;color:#bae6fd;margin-bottom:12px;line-height:1.55}
 .rm-status.err{background:#7f1d1d;color:#fecaca}
 .rm-retry{display:none;width:100%;border:0;border-radius:14px;background:#0284c7;color:#fff;padding:14px;font-size:16px;font-weight:850;cursor:pointer;margin-bottom:12px;min-height:54px}
+.rm-parking-alert{display:none;text-align:center;border:2.5px solid #fbbf24;border-radius:16px;padding:13px 14px;margin-bottom:12px;font-size:18px;line-height:1.45;font-weight:950;color:#fff7d6;background:rgba(120,72,10,.96);animation:rm-parking-flash .9s ease-in-out infinite alternate}
+.rm-parking-alert.show{display:block}
+@keyframes rm-parking-flash{from{background:rgba(120,72,10,.96);border-color:#fbbf24;box-shadow:0 0 0 rgba(251,191,36,0)}to{background:rgba(2,105,161,.97);border-color:#7dd3fc;box-shadow:0 0 30px rgba(56,189,248,.85)}}
 .rm-page{display:none}.rm-page.active{display:block}
 /* 開啟圖碼先顯示電源開關畫面，開啟才進 CarPlay 主畫面 */
 #carplay-remote.standby .rm-main,#carplay-remote.standby .rm-tabs,#carplay-remote.standby .rm-power,#carplay-remote.standby .rm-status{display:none}
@@ -107,6 +110,7 @@ html,body{margin:0;padding:0;background:#0b1018}
       </div>
       <div class="rm-status" data-rm="status">正在連回遊戲裡的 CarPlay…</div>
       <button class="rm-retry" data-rm="retry">↻ 重新連線</button>
+      <div class="rm-parking-alert" data-rm="parking-alert" role="status" aria-live="polite"></div>
       <div class="rm-standby">
         <div class="rm-standby-title">🚐 MAZYLAB CarPlay</div>
         <button class="rm-standby-power" data-rm="standby-power" aria-label="開啟 CarPlay 電源">⏻</button>
@@ -377,6 +381,8 @@ function render(){
   if(!s.powerOn){entered=false;powerRequested=false}
   else if(powerRequested)entered=true;
   root.classList.toggle('standby',!entered);
+  var parkingAlert=q('parking-alert');
+  if(parkingAlert){var pa=s.nearbyParking;var parkingText=pa?'🅿 附近有自動停車場：'+pa.name+'・'+Math.round(pa.distanceM)+'m・空位 '+pa.available+' 格'+(pa.charging?'・⚡充電':''):'';if(parkingAlert.textContent!==parkingText)parkingAlert.textContent=parkingText;parkingAlert.classList.toggle('show',!!parkingText)}
   var sub=q('standby-sub');
   if(sub&&!entered)sub.textContent=powerRequested?'CarPlay 開啟中…':s.powerOn?'車上 CarPlay 已開啟，點電源進入主畫面':'點電源開啟，進入 CarPlay 主畫面';
   setText('home-time',s.timeText);

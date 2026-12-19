@@ -217,6 +217,7 @@ export function autopilotStep(
     Math.max(brakeSpeed, brakeDist > 5 ? 1.5 : brakeDist > 0.75 ? 0.55 : 0)
   );
   if (brakeDist <= 1.2) targetSpeed = 0;
+  if (reversing && !stop && remainingM > 0.35 && brakeDist <= 1.2) targetSpeed = 0.45;
   // 換檔點要真的開到點上停穩（蠕行到 0.25m 內），否則停在點前永遠不換檔。
   if (haltArc !== Infinity && brakeDist > 0.05 && brakeDist <= 1.2) targetSpeed = 0.5;
   // 倒車入格限速：步行級速度慢慢倒，車尾對齊格子不衝撞鄰車。
@@ -259,7 +260,7 @@ export function autopilotStep(
     const fwdX = -Math.sin(stop.yaw), fwdZ = -Math.cos(stop.yaw);
     const rightX = -fwdZ, rightZ = fwdX; // 車頭朝向的右側
     const latErr = (stopPt.x - van.x) * rightX + (stopPt.z - van.z) * rightZ;
-    desiredYaw = wrapAngle(stop.yaw + (reversing ? 1 : -1) * clamp(latErr * 0.45, -0.4, 0.4));
+    desiredYaw = wrapAngle(stop.yaw + (reversing ? 1 : -1) * clamp(latErr * 0.18, -0.18, 0.18));
   }
   const yawErr = wrapAngle(desiredYaw - van.yaw);
   const steer = clamp((reversing ? -1 : 1) * yawErr * (reversing ? 4.2 : 2.1), -1, 1);
@@ -300,13 +301,15 @@ export function autopilotStep(
   // 才算停好；斜停不宣告，繼續低速修正。
   const arrivedStop =
     stop && distToStop < 0.9 && Math.abs(van.speed) < (reversing ? 0.35 : 0.6) &&
-    stopYawErr < (reversing ? 0.07 : 0.32) &&
-    (stopEuclid < 0.32 || (distToStop < 0.12 && stopEuclid < (reversing ? 0.55 : 0.95)))
+    stopYawErr < (reversing ? 0.1 : 0.32) &&
+    (stopEuclid < (reversing ? 0.32 : 0.45) || (distToStop < 0.12 && stopEuclid < (reversing ? 0.55 : 0.95))) // 前進停入 0.45m 內已置中；0.32 門檻會卡在格內蠕行永遠不宣告（觀景格實測停在 0.35m）
       ? stop
       : null;
   const endPoint = route.points[route.points.length - 1];
-  const arrivedDest =
-    !stop && remainingM < 1.8 && Math.hypot(van.x - endPoint.x, van.z - endPoint.z) < 3.2 && Math.abs(van.speed) < 1.0;
+  // 倒車入庫終點要真的倒到位才算抵達，不在門口提前結束。
+  const arrivedDest = endPoint.reverse
+    ? !stop && remainingM < 0.4 && Math.hypot(van.x - endPoint.x, van.z - endPoint.z) < 0.65 && Math.abs(van.speed) < 0.4
+    : !stop && remainingM < 1.8 && Math.hypot(van.x - endPoint.x, van.z - endPoint.z) < 3.2 && Math.abs(van.speed) < 1.0;
 
   return {
     throttle,

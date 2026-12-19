@@ -116,6 +116,9 @@ export async function buildWorldProps(scene: THREE.Scene): Promise<WorldProps> {
     if (x > -24 && x < 14 && z > -10 && z < 12) return true;
     // Prime golden beach camping clearing (x: -18..24, z: 12..29)
     if (x > -18 && x < 24 && z > 12 && z < 29) return true;
+    // 黃金海岸收費充電停車場整區淨空（2026-12-18）：格位／通道／
+    // 閘門不種樹，棕櫚移到場外沙灘邊。
+    if (x > 15 && x < 45 && z > -2 && z < 34) return true;
     // 主頁環繞鏡頭淨空（2026-12-15 Mo 截圖：主頁被松樹樹冠擋住幾秒）：
     // 露營車主頁位置（開場 -14,-2／回主選單 2,21.5）半徑 15 內不種樹，
     // 環繞半徑約 9.7 加樹冠寬度，拖曳 360 度都不會被樹擋。
@@ -193,8 +196,8 @@ export async function buildWorldProps(scene: THREE.Scene): Promise<WorldProps> {
 
   // 2. Scenic Beach Palm Trees along the golden sand transition
   const palmSpots: [number, number][] = [
-    [-28, 17], [-22, 22], [26, 18], [32, 21], [-38, 19],
-    [40, 17], [-14, 14], [19, 15], [48, 22], [-46, 23],
+    [-28, 17], [-22, 22], [46, 18], [50, 22], [-38, 19],
+    [45, 13], [-14, 14], [15, 27], [54, 19], [-46, 23],
     [10, 11], [-32, 13],
   ];
   for (const [px, pz] of palmSpots) {
@@ -240,6 +243,7 @@ export async function buildWorldProps(scene: THREE.Scene): Promise<WorldProps> {
     const gz = -58 + rng() * 75;
     const shoreDist = getShoreZ(gx) - gz;
     if (shoreDist < 20.5 || Math.abs(gz - getRoadCenterZ(gx)) < 3.6) continue;
+    if (gx > 16 && gx < 44 && gz > 5 && gz < 27) continue; // 黃金海岸收費停車場不長草
     if (getMountainRoadDistance(gx, gz) < 6.8) continue; // 不長在雙線道與接口邊
     if (Math.hypot(gx + 62, gz + 6) < 9.5) continue; // 山腳接口淨空
     // Keep tufts out of the mountain lake (they would sit under water)

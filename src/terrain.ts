@@ -79,8 +79,8 @@ export const MOUNTAIN_CAMP_BOUNDS = { minX: -60, maxX: -33.2, minZ: -77, maxZ: -
 /** 營地東側五格停車場：格心 x=-37.0，車長方向東西向，西側留通道。
  *  2026-12-15 Mo：車格再放大一點——格寬 2.5→2.9m、格深 5.6→6.4m。 */
 export const MOUNTAIN_PARKING_STALLS: { x: number; z: number }[] = [
-  { x: -37.0, z: -75.0 }, { x: -37.0, z: -72.1 }, { x: -37.0, z: -69.2 },
-  { x: -37.0, z: -66.3 }, { x: -37.0, z: -63.4 },
+  { x: -37.0, z: -71.0 }, { x: -37.0, z: -68.1 }, { x: -37.0, z: -65.2 },
+  { x: -37.0, z: -62.3 }, { x: -37.0, z: -59.4 },
 ];
 
 // --- New scenery (2026-12-11, drone views) — same art style: grass / pine / rock / water ---
@@ -589,6 +589,20 @@ function baseTerrainHeight(x: number, z: number): number {
     h += headBlend * 9.0 * roadGuard;
   }
 
+  // 黃金海岸收費充電停車場整地（2026-12-18 Mo：露營場附近整地
+  // 平坦開發，不塞不平處）：海岸路南側平坦沙地 x18..42、z7..25
+  // 壓平到 1.85m 與瀝青坪面同高，邊緣 4m 緩坡接回沙地，閘門
+  // 車道往北接海岸路不陡降，車輪與人腳都貼地。
+  {
+    const outX = Math.max(18 - x, 0, x - 42);
+    const outZ = Math.max(13 - z, 0, z - 31);
+    const outD = Math.hypot(outX, outZ);
+    if (outD < 4) {
+      const blend = 1 - THREE.MathUtils.smoothstep(outD, 0, 4);
+      h = h * (1 - blend) + 1.85 * blend;
+    }
+  }
+
   return h;
 }
 
@@ -629,6 +643,8 @@ export function getSurfaceType(x: number, z: number): SurfaceType {
   const roadDist = Math.min(Math.abs(z - getRoadCenterZ(x)), getMountainRoadDistance(x, z));
   if (roadDist < MOUNTAIN_SHOULDER_HALF) return 'road';
 
+  // 黃金海岸收費停車場瀝青坪面
+  if (x >= 18 && x <= 42 && z >= 7 && z <= 25) return 'road';
   // Summit camp clearing is packed dirt, same as the coastal road surface
   const cb = MOUNTAIN_CAMP_BOUNDS;
   if (x >= cb.minX && x <= cb.maxX && z >= cb.minZ && z <= cb.maxZ) return 'road';

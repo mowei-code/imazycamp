@@ -359,8 +359,8 @@ export class MountainSystem {
       // 瀝青坪＋白線格＋編號，西側通道連泥土路與主停車位。
       {
         // 瀝青坪裙邊加深接地，東緣不懸空突出到下層公路上方
-        const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.2, 15.2), std('#454b52', 0.95));
-        pad.position.set(-37.0, cy + 0.055 - 1.565, -69.2);
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.2, 15.6), std('#454b52', 0.95));
+        pad.position.set(-37.0, cy + 0.055 - 1.565, -65.4); // 與內縮後山頂收費場 bounds 同步
         pad.receiveShadow = true;
         g.add(pad);
         const lineMat = new THREE.MeshStandardMaterial({ color: '#fdf6e3', roughness: 0.7 });
@@ -425,7 +425,7 @@ export class MountainSystem {
       // 杉木參天（Mo）：營地北/西/西南緣高大杉木森林感，
       // 東南一角留空無樹，開闊視角看海邊和沙灘，觀景角拍照。
       const cedarSpots: [number, number, number][] = [
-        [-58, -61.5, 2.1], [-54, -61.2, 1.8], [-50, -61.2, 2.2], [-46, -61.5, 1.9], [-42.5, -62, 2.0],
+        [-58, -61.5, 2.1], [-54, -61.2, 1.8], [-50, -61.2, 2.2], [-46, -61.5, 1.9], [-45.8, -63.5, 2.0],
         [-59, -65, 2.2], [-59, -69, 1.9], [-58.5, -73, 2.1],
         [-55, -74, 1.8],
         [-57.5, -63, 1.6],
@@ -451,15 +451,16 @@ export class MountainSystem {
         leg.position.set(sx, 0.24, 0);
         bench.add(leg);
       }
-      bench.position.set(-41.6, cy + 0.28, -61.8);
+      bench.position.set(-46.8, cy + 0.28, -61.8);
       bench.rotation.y = 0.7; // 面朝東南海岸沙灘
       bench.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
       g.add(bench);
-      fenceRun(-58.6, -61.2, -41.5, -61.2); // 南緣（螺旋車道不蹭欄；東南觀景角留空看海）
+      fenceRun(-58.6, -61.2, -45.6, -61.2); // 南緣（螺旋車道不蹭欄；東南觀景角留空看海）
       fenceRun(-58.6, -61.2, -58.6, -73.8); // 西緣（退到下層車道外）
       fenceRun(-58.6, -73.8, -53.5, -73.8); // 北緣（入口＋迴轉淨空留寬缺口）
-      fenceRun(-38.4, -76.9, -33.3, -76.9); // 停車場北緣（西端退開上山入口通道，不蹭車）
-      fenceRun(-33.3, -76.9, -33.3, -61.6); // 停車場東緣（格後護欄）
+      fenceRun(-36.9, -73.2, -33.3, -73.2); // 停車場南緣（閘口東側至閘門機，開口寬 7.9m 供倒車出格車尾掃掠）
+      fenceRun(-33.3, -73.2, -33.3, -57.6); // 停車場東緣（格後護欄）
+      fenceRun(-40.6, -57.6, -33.3, -57.6); // 停車場北緣（5 號格後方）
     }
 
     // 大岩石已移除（2026-12-14 Mo）：營地邊緣不再放巨石，護欄守邊界。
@@ -497,14 +498,15 @@ export class MountainSystem {
       // 觀景台山谷側欄杆（平台可走上，欄杆擋住不掉下去）
       { x: MOUNTAIN_OVERLOOK.x, z: MOUNTAIN_OVERLOOK.z + 1.4, radius: 0, hw: 3.2, hl: 0.14, label: '觀景台欄杆' },
       { x: MOUNTAIN_OVERLOOK.x + 3.1, z: MOUNTAIN_OVERLOOK.z, radius: 0, hw: 0.14, hl: 1.5, label: '觀景台欄杆' },
-      { x: -50.05, z: -61.2, radius: 0, hw: 8.55, hl: 0.14, label: '營地護欄' },
+      { x: -52.1, z: -61.2, radius: 0, hw: 6.5, hl: 0.14, label: '營地護欄' },
       { x: -58.6, z: -67.5, radius: 0, hw: 0.14, hl: 6.3, label: '營地護欄' },
       { x: -56.05, z: -73.8, radius: 0, hw: 2.55, hl: 0.14, label: '營地護欄' },
-      { x: -41.6, z: -61.8, radius: 0.7, label: '觀景角長椅' },
-      { x: -35.85, z: -76.9, radius: 0, hw: 2.55, hl: 0.14, label: '停車場護欄' },
-      { x: -33.3, z: -69.25, radius: 0, hw: 0.14, hl: 7.65, label: '停車場護欄' },
+      { x: -46.8, z: -61.8, radius: 0.7, label: '觀景角長椅' },
+      { x: -35.1, z: -73.2, radius: 0, hw: 1.8, hl: 0.14, label: '停車場護欄' },
+      { x: -33.3, z: -65.4, radius: 0, hw: 0.14, hl: 7.8, label: '停車場護欄' },
+      { x: -36.95, z: -57.6, radius: 0, hw: 3.65, hl: 0.14, label: '停車場護欄' },
       { x: MOUNTAIN_PARKING_STALLS[3].x, z: MOUNTAIN_PARKING_STALLS[3].z, radius: 0, hw: 2.35, hl: 1.0, label: '停放車輛' },
-      ...([[-58,-61.5],[-54,-61.2],[-50,-61.2],[-46,-61.5],[-42.5,-62],[-59,-65],[-59,-69],[-58.5,-73],[-55,-74],[-57.5,-63]] as const)
+      ...([[-58,-61.5],[-54,-61.2],[-50,-61.2],[-46,-61.5],[-45.8,-63.5],[-59,-65],[-59,-69],[-58.5,-73],[-55,-74],[-57.5,-63]] as const)
         .map(([x, z]) => ({ x, z, radius: 0.85, label: '杉木' })),
     ];
     return obs;

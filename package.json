@@ -10,8 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check:living-flow": "node scripts/check-living-flow.mjs",
-    "restore-assets": "node scripts/restore-assets.mjs"
+    "check:living-flow": "node scripts/check-living-flow.mjs"
   },
   "dependencies": {
     "howler": "^2.2.4",

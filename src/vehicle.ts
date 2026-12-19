@@ -41,6 +41,8 @@ export interface ClusterInfo {
   musicPlaying?: boolean;
   /** 自動駕駛狀態文字（儀表中央＋CarPlay 小螢幕），空字串=未啟用。 */
   autopilotText?: string;
+  /** 接近自動停車場閃爍提示（CarPlay 小螢幕，電源待機也顯示）。 */
+  parkingAlertText?: string;
 }
 
 export class CampervanController {
@@ -102,17 +104,11 @@ export class CampervanController {
   private carplayTex: THREE.CanvasTexture;
   private clusterGroup = new THREE.Group();
   private carplayGroup = new THREE.Group();
-  private signalPodGroup = new THREE.Group();
   private handbrakeGroup = new THREE.Group();
-  private autopilotGroup = new THREE.Group();
-  private autopilotRingMat: THREE.MeshStandardMaterial | null = null;
   public autopilotOn = false;
   private handbrakeLever = new THREE.Group();
   private handbrakeLampMat: THREE.MeshStandardMaterial | null = null;
   private lastBlinkOn = false;
-  private signalPodCanvas: HTMLCanvasElement;
-  private signalPodCtx: CanvasRenderingContext2D | null;
-  private signalPodTex: THREE.CanvasTexture;
   private clusterInfo: ClusterInfo = {
     speedKmh: 0,
     batteryPct: 78,
@@ -184,11 +180,27 @@ export class CampervanController {
         chromeMat = (obj as THREE.Mesh).material as THREE.Material;
         obj.visible = false; // 舊的單邊把手由兩扇前門自己的把手取代
       } else if (
-        (obj.name === 'PillarAL' || obj.name === 'PillarAR' || obj.name === 'PillarBL' || obj.name === 'PillarBR') &&
+        (obj.name === 'PillarAL' || obj.name === 'PillarAR' || obj.name === 'PillarBL' || obj.name === 'PillarBR' ||
+          obj.name === 'PillarCL' || obj.name === 'PillarCR' ||
+          obj.name === 'RearUpperL' || obj.name === 'RearUpperR' || obj.name === 'RoofMain') &&
         (obj as THREE.Mesh).isMesh
       ) {
         pillarMeshes.push(obj as THREE.Mesh);
-      } else if (obj.name === 'GlassSideL' || obj.name === 'GlassSideR_FrontFit') {
+      } else if (
+        obj.name === 'Dashboard' ||
+        obj.name === 'DashTrim' ||
+        obj.name === 'GaugePod' ||
+        obj.name === 'SpeedoDial' ||
+        obj.name === 'FuelDial' ||
+        obj.name === 'RearGlassTrim' ||
+        obj.name === 'GlassRear'
+      ) {
+        // GLB 原儀表台整片凸向駕駛、飾條橫切 CarPlay 螢幕，原錶盤又穿出
+        // 數位儀表成兩塊白（Mo 2026-12-18 截圖）；後窗黑框也非車體一體。
+        // 全部拿掉，改由 buildDashboard 的嵌入式儀表台與 buildFrontEnd 的
+        // 整合式後窗玻璃重建。
+        obj.visible = false;
+      } else if (obj.name === 'GlassSideL' || obj.name === 'GlassSideR_FrontFit' || obj.name === 'GlassSideR_RearFit') {
         // 整片側玻璃拿掉，改由 buildFrontEnd 分段重建（前門玻璃／後側窗），
         // 前門打開時窗洞才是真的空的，不會留一片玻璃擋著。
         obj.visible = false;
@@ -448,7 +460,6 @@ export class CampervanController {
     this.headlightsOn = on;
     this.switchCapMesh.position.z = on ? 0.020 : 0.023;
     this.drawHeadlightSwitch();
-    this.drawSignalPod();
     return this.headlightsOn;
   }
 
@@ -572,6 +583,12 @@ export class CampervanController {
   // 與座椅邊（車身下殼是整片的，門洞用深色面板＋奶油座椅邊表現）。
   // ---------------------------------------------------------------------------
   /** 車窗變色隱蔽：level 0=透明原樣，1=深色隱蔽（外面看不進、裡面看得出）。 */
+  public registerTintMaterial(mat: THREE.MeshStandardMaterial, maxOpacity = 0.94): void {
+    mat.transparent = true;
+    mat.side = THREE.DoubleSide;
+    this.tintMats.push({ mat, baseColor: mat.color.clone(), baseOpacity: mat.opacity, maxOpacity });
+  }
+
   public setWindowTint(level: number): void {
     this.windowTintLevel = Math.max(0, Math.min(1, level));
     const dark = new THREE.Color('#0d1620');
@@ -595,6 +612,75 @@ export class CampervanController {
       { mat: gm, baseColor: gm.color.clone(), baseOpacity: gm.opacity, maxOpacity: 0.58 },
       { mat: glassDouble, baseColor: glassDouble.color.clone(), baseOpacity: glassDouble.opacity, maxOpacity: 0.94 },
     ];
+
+    // --- 整合式後窗（2026-12-18 Mo 截圖）---
+    // GLB 後窗是黑框＋平板玻璃，跟車體不一體，已拿掉。重建車身色一體
+    // 窗框（外緣接後柱／車頂／下車身）＋圓角玻璃，玻璃專用材質註冊進
+    // 自動變色隱蔽系統，跟側窗一起深色隱蔽。
+    {
+      const rearGlassMat = (glassMat as THREE.MeshStandardMaterial).clone();
+      rearGlassMat.side = THREE.DoubleSide;
+      rearGlassMat.transparent = true;
+      rearGlassMat.roughness = 0.08;
+      rearGlassMat.metalness = 0.1;
+      this.tintMats.push({
+        mat: rearGlassMat,
+        baseColor: rearGlassMat.color.clone(),
+        baseOpacity: rearGlassMat.opacity,
+        maxOpacity: 0.94,
+      });
+      const roundedPath = (w: number, h: number, r: number): THREE.Path => {
+        const p = new THREE.Path();
+        const x = -w / 2, y = -h / 2;
+        p.moveTo(x + r, y);
+        p.lineTo(x + w - r, y);
+        p.quadraticCurveTo(x + w, y, x + w, y + r);
+        p.lineTo(x + w, y + h - r);
+        p.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        p.lineTo(x + r, y + h);
+        p.quadraticCurveTo(x, y + h, x, y + h - r);
+        p.lineTo(x, y + r);
+        p.quadraticCurveTo(x, y, x + r, y);
+        return p;
+      };
+      // 窗框外緣填滿兩後柱之間、與車尾面齊平（z=2.41），玻璃內嵌在
+      // 窗框後方，不再懸空內縮留一圈空洞（Mo 2026-12-18 截圖）。
+      const surroundShape = new THREE.Shape(roundedPath(1.76, 0.88, 0.18).getPoints(24));
+      surroundShape.holes.push(roundedPath(1.44, 0.68, 0.14));
+      const surround = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(surroundShape, {
+          depth: 0.05, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2, curveSegments: 24,
+        }),
+        sageDouble
+      );
+      surround.name = 'RearWindowSurround';
+      surround.position.set(0, 1.72, 2.355);
+      this.root.add(surround);
+      const glassShape = new THREE.Shape(roundedPath(1.46, 0.70, 0.15).getPoints(24));
+      const rearGlass = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(glassShape, {
+          depth: 0.012, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2, curveSegments: 24,
+        }),
+        rearGlassMat
+      );
+      rearGlass.name = 'RearWindowGlass';
+      rearGlass.position.set(0, 1.72, 2.372);
+      this.root.add(rearGlass);
+      // 後轉角柱：把側窗後緣、後窗框與車頂／下車身包成一體圓角，
+      // 不留白柱與空縫（Mo 截圖紅圈的厚白柱）。
+      for (const s of [-1, 1]) {
+        const corner = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.92, 14), sageDouble);
+        corner.name = s < 0 ? 'RearCornerPostL' : 'RearCornerPostR';
+        corner.position.set(s * 0.925, 1.72, 2.315);
+        corner.scale.z = 1.25;
+        this.root.add(corner);
+        const cornerCap = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 10), sageDouble);
+        cornerCap.name = s < 0 ? 'RearCornerCapL' : 'RearCornerCapR';
+        cornerCap.position.set(s * 0.925, 2.165, 2.315);
+        cornerCap.scale.set(1, 0.55, 1.25);
+        this.root.add(cornerCap);
+      }
+    }
     const darkMat = new THREE.MeshStandardMaterial({ color: '#241c14', roughness: 0.9, metalness: 0.05 });
     const creamMat = new THREE.MeshStandardMaterial({ color: '#c9b89c', roughness: 0.8, metalness: 0.02 });
 
@@ -719,33 +805,54 @@ export class CampervanController {
       this.root.add(fillet);
     }
 
-    // 四邊形面板（三角窗／後側窗）：points 為 van-local 四角
-    const quad = (name: string, pts: [number, number, number][], mat: THREE.Material): THREE.Mesh => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute(
-        'position',
-        new THREE.Float32BufferAttribute(pts.flatMap((p) => [p[0], p[1], p[2]]), 3)
-      );
-      geo.setIndex([0, 1, 2, 0, 2, 3]);
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.name = name;
-      return mesh;
+    // --- 側窗鑲嵌車體（2026-12-18 Mo 截圖：玻璃沒鑲在車體、車體破碎空洞）---
+    // 左右後側窗重建為車身色窗框＋內嵌玻璃：上框接車頂邊梁、下框接腰線、
+    // 前後框接 B/C 柱與後轉角柱，玻璃退在框後 3cm，整圈鑲嵌不懸空。
+    const sideWindow = (s: number, z0: number, z1: number, name: string): void => {
+      const g = new THREE.Group();
+      g.name = name;
+      const frameX = s * 0.982;
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.70, z1 - z0), glassDouble);
+      glass.name = `${name}Glass`;
+      glass.position.set(s * 0.958, 1.73, (z0 + z1) / 2);
+      g.add(glass);
+      const rail = (y: number, h: number, n: string): void => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.055, h, z1 - z0 + 0.10), sageDouble);
+        m.name = n;
+        m.position.set(frameX, y, (z0 + z1) / 2);
+        g.add(m);
+      };
+      rail(2.115, 0.09, `${name}FrameTop`); // 上框：玻璃上緣→車頂
+      rail(1.345, 0.09, `${name}FrameBottom`); // 下框：玻璃下緣→腰線車身
+      for (const [z, n] of [[z0, 'Front'], [z1, 'Rear']] as const) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.86, 0.085), sageDouble);
+        post.name = `${name}Frame${n}`;
+        post.position.set(frameX, 1.73, z);
+        g.add(post);
+      }
+      // 窗框內圈橡膠封條（深薄荷細邊，玻璃鑲嵌感）
+      const sealMat = new THREE.MeshStandardMaterial({ color: '#33544a', roughness: 0.85, metalness: 0.02 });
+      for (const y of [2.075, 1.385]) {
+        const seal = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.022, z1 - z0), sealMat);
+        seal.name = `${name}Seal`;
+        seal.position.set(s * 0.972, y, (z0 + z1) / 2);
+        g.add(seal);
+      }
+      this.root.add(g);
     };
-
-    // 左後側窗（原 GlassSideL 後段；右後側窗 GLB 本來就有，不動）
-    this.root.add(
-      quad(
-        'RearSideGlassL',
-        [
-          [-0.955, 1.36, -0.48],
-          [-0.955, 1.36, 2.12],
-          [-0.955, 2.08, 2.12],
-          [-0.955, 2.08, -0.48],
-        ],
-        glassDouble
-      )
-    );
+    // 左側：B 柱後到後轉角柱，C 柱位置分兩扇
+    sideWindow(-1, -0.40, 0.80, 'RearSideWindowL1');
+    sideWindow(-1, 0.92, 2.16, 'RearSideWindowL2');
+    // 右側：側滑門後方一扇（滑門本身已有窗框）
+    sideWindow(1, 0.92, 2.16, 'RearSideWindowR');
+    // 車頂邊梁：左右縱梁把 A/B/C 柱頂、側窗上框與車頂接成一體，
+    // 玻璃上方不再透空（右側滑門上方同樣有邊梁，滑門在梁下開啟）。
+    for (const s of [-1, 1]) {
+      const roofRail = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.10, 3.95), sageDouble);
+      roofRail.name = s < 0 ? 'RoofSideRailL' : 'RoofSideRailR';
+      roofRail.position.set(s * 0.968, 2.145, 0.32);
+      this.root.add(roofRail);
+    }
 
     // --- 兩扇前門（2026-12-12 重新造型）---
     // Mo 標註黃線輪廓：前緣沿 A 柱斜度、上緣貼車頂弧線、下緣繞前輪拱、
@@ -1215,20 +1322,149 @@ export class CampervanController {
   }
 
   // ---------------------------------------------------------------------------
-  // 現代高科技儀表＋CarPlay 中控＋方向燈開關列（2026-12-11）
+  // 現代高科技儀表＋CarPlay 中控（2026-12-11，2026-12-18 嵌入式重建）
   // 位置都以駕駛座第一人稱為準：駕駛眼睛在 (-0.44, 1.69, -0.72) 朝 -Z 看，
-  // 儀表在 GaugePod 前方、CarPlay 在中控、按鈕列在 CarPlay 下方，
-  // 全部在儀表板面上，不擋擋風玻璃視線、不擋方向盤、不擋走道與車門。
+  // 儀表與 CarPlay 同平面嵌入儀表台正面面板，不擋擋風玻璃視線、
+  // 不擋方向盤、不擋走道與車門。
   // ---------------------------------------------------------------------------
   private buildDashboard(): void {
-    const darkTrim = new THREE.MeshStandardMaterial({ color: '#141a21', roughness: 0.35, metalness: 0.5 });
     const bezelMat = new THREE.MeshStandardMaterial({ color: '#0d1117', roughness: 0.3, metalness: 0.6 });
 
-    // --- 1. 數位儀表板：蓋在原 GaugePod / SpeedoDial / FuelDial 前方 ---
+    // --- 0. 嵌入式流線儀表台（2026-12-18 Mo 截圖）---
+    // GLB 原儀表台整片凸向駕駛、飾條橫切螢幕、原錶盤穿出成白塊，已在
+    // constructor 全部拿掉。重建一整座與車體接合的儀表台：上蓋板由擋風
+    // 玻璃下緣平順接到正面面板，數位儀表與 CarPlay 同平面嵌入面板
+    // （由下而上傾斜迎向眼睛），下護板退入腳部空間，兩側頰板接 A 柱，
+    // 中央扶手台連到手煞車。沒有任何一塊凸出來切過螢幕。
+    const panelMat = new THREE.MeshStandardMaterial({ color: '#26333f', roughness: 0.3, metalness: 0.45 });
+    const topPadMat = new THREE.MeshStandardMaterial({ color: '#8f7f63', roughness: 0.62, metalness: 0.05 });
+    const creamMat = new THREE.MeshStandardMaterial({ color: '#c9b48f', roughness: 0.7, metalness: 0.03 });
+    const sageTrimMat = new THREE.MeshStandardMaterial({ color: '#8fc7b4', roughness: 0.38, metalness: 0.2 });
+    const ventMat = new THREE.MeshStandardMaterial({ color: '#0d1117', roughness: 0.5, metalness: 0.3 });
+    const roundedRect = (w: number, h: number, r: number): THREE.Shape => {
+      const s = new THREE.Shape();
+      const x = -w / 2, y = -h / 2;
+      s.moveTo(x + r, y);
+      s.lineTo(x + w - r, y);
+      s.quadraticCurveTo(x + w, y, x + w, y + r);
+      s.lineTo(x + w, y + h - r);
+      s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      s.lineTo(x + r, y + h);
+      s.quadraticCurveTo(x, y + h, x, y + h - r);
+      s.lineTo(x, y + r);
+      s.quadraticCurveTo(x, y, x + r, y);
+      return s;
+    };
+    const slab = (
+      name: string, w: number, h: number, r: number, depth: number, mat: THREE.Material
+    ): THREE.Mesh => {
+      const mesh = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(roundedRect(w, h, r), {
+          depth, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 2, curveSegments: 10,
+        }),
+        mat
+      );
+      mesh.name = name;
+      return mesh;
+    };
+
+    // 正面面板：儀表與 CarPlay 都掛在這個傾斜平面上嵌入
+    const dashGroup = new THREE.Group();
+    dashGroup.name = 'IntegratedDashboard';
+    dashGroup.position.set(0, 1.235, -1.465);
+    dashGroup.rotation.x = -0.28;
+    const fascia = slab('DashboardFasciaPanel', 1.74, 0.46, 0.07, 0.055, panelMat);
+    fascia.position.z = -0.061;
+    dashGroup.add(fascia);
+    // 下緣奶油色飾帶＋薄荷氛圍光條（在螢幕下方，不切過螢幕）
+    const lowerBand = slab('DashboardLowerBand', 1.66, 0.11, 0.045, 0.014, creamMat);
+    lowerBand.position.set(0, -0.178, -0.004);
+    dashGroup.add(lowerBand);
+    const ambientStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(1.58, 0.008, 0.005),
+      new THREE.MeshStandardMaterial({ color: '#0b2e2a', emissive: new THREE.Color('#2ee6c8'), emissiveIntensity: 1.5, roughness: 0.3 })
+    );
+    ambientStrip.position.set(0, -0.118, 0.006);
+    ambientStrip.name = 'DashboardAmbientStrip';
+    dashGroup.add(ambientStrip);
+    // 冷氣出風口（左右各一，細長流線型，不是實體按鈕）
+    for (const [vx, vw, vname] of [[-0.74, 0.15, 'DashVentL'], [0.69, 0.30, 'DashVentR']] as const) {
+      const vent = slab(vname, vw, 0.042, 0.02, 0.01, ventMat);
+      vent.position.set(vx, 0.085, 0.0);
+      dashGroup.add(vent);
+      for (let i = -1; i <= 1; i++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(vw - 0.03, 0.005, 0.004), sageTrimMat);
+        fin.position.set(vx, 0.085 + i * 0.014, 0.014);
+        fin.name = `${vname}Fin`;
+        dashGroup.add(fin);
+      }
+    }
+    // 副駕安全氣囊蓋縫（面板一體，只留細縫輪廓）
+    const airbag = slab('PassengerAirbagCover', 0.32, 0.13, 0.035, 0.006, new THREE.MeshStandardMaterial({ color: '#2d3d4b', roughness: 0.34, metalness: 0.42 }));
+    airbag.position.set(0.69, -0.035, -0.002);
+    dashGroup.add(airbag);
+    // 手套箱（下飾帶右段，細把手槽）
+    const glove = slab('GloveBox', 0.52, 0.095, 0.03, 0.01, new THREE.MeshStandardMaterial({ color: '#cdbb9c', roughness: 0.66, metalness: 0.03 }));
+    glove.position.set(0.52, -0.178, 0.008);
+    dashGroup.add(glove);
+    const gloveSlot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.012, 0.006), ventMat);
+    gloveSlot.position.set(0.52, -0.145, 0.022);
+    gloveSlot.name = 'GloveBoxSlot';
+    dashGroup.add(gloveSlot);
+    this.root.add(dashGroup);
+
+    // 上蓋板：擋風玻璃下緣平順接到面板上緣，頂面微斜、無凸出唇邊
+    {
+      const profile = new THREE.Shape();
+      profile.moveTo(0.23, -0.03);
+      profile.quadraticCurveTo(0.24, 0.0, 0.19, 0.002);
+      profile.lineTo(-0.17, 0.028);
+      profile.quadraticCurveTo(-0.215, 0.03, -0.21, -0.01);
+      profile.lineTo(-0.17, -0.055);
+      profile.lineTo(0.18, -0.06);
+      profile.quadraticCurveTo(0.23, -0.06, 0.23, -0.03);
+      const topPad = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(profile, { depth: 1.72, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 2, curveSegments: 10 }),
+        topPadMat
+      );
+      topPad.name = 'DashboardTopPad';
+      topPad.rotation.y = Math.PI / 2;
+      topPad.position.set(-0.86, 1.442, -1.72);
+      this.root.add(topPad);
+      // 除霧出風口（貼在上蓋板靠擋風玻璃處）
+      for (const sx of [-0.45, 0.45]) {
+        const slot = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.006, 0.04), ventMat);
+        slot.position.set(sx, 1.426, -1.875);
+        slot.rotation.x = -0.08;
+        slot.name = 'DefrosterSlot';
+        this.root.add(slot);
+      }
+    }
+    // 兩側頰板：面板兩端接回 A 柱／車門，不留懸空邊
+    for (const side of [-1, 1]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.5, 0.5), sageTrimMat);
+      cheek.position.set(side * 0.885, 1.22, -1.66);
+      cheek.rotation.x = -0.1;
+      cheek.name = side < 0 ? 'DashboardCheekL' : 'DashboardCheekR';
+      this.root.add(cheek);
+    }
+    // 下護板：退入腳部空間，上緣接面板下緣
+    const kneePanel = slab('DashboardKneePanel', 1.68, 0.36, 0.06, 0.04, creamMat);
+    kneePanel.position.set(0, 0.85, -1.51);
+    kneePanel.rotation.x = 0.24;
+    this.root.add(kneePanel);
+    // 中央扶手台與方向機柱護罩已拿掉（Mo 2026-12-18 截圖紅圈兩塊：
+    // 方向盤後方凸出方塊、扶手棕色塊；原方向盤本身是好的，恢復原樣，
+    // 只留 GLB 細轉向柱連到儀表台）。
+
+    // --- 1. 數位儀表：嵌入面板左段，與面板同平面 ---
     this.clusterGroup.name = 'DigitalCluster';
-    this.clusterGroup.position.set(-0.44, 1.37, -1.372);
-    this.clusterGroup.rotation.x = -0.28;
-    const clusterBezel = new THREE.Mesh(new THREE.BoxGeometry(0.385, 0.195, 0.014), bezelMat);
+    this.clusterGroup.position.set(-0.42, 0.08, 0.004);
+    const clusterRecess = new THREE.Mesh(new THREE.BoxGeometry(0.405, 0.215, 0.008), ventMat);
+    clusterRecess.position.z = -0.004;
+    clusterRecess.name = 'ClusterRecess';
+    this.clusterGroup.add(clusterRecess);
+    const clusterBezel = new THREE.Mesh(new THREE.BoxGeometry(0.385, 0.195, 0.02), bezelMat);
     clusterBezel.name = 'ClusterBezel';
     this.clusterGroup.add(clusterBezel);
     this.clusterCanvas = document.createElement('canvas');
@@ -1241,23 +1477,19 @@ export class CampervanController {
       new THREE.PlaneGeometry(0.36, 0.18),
       new THREE.MeshBasicMaterial({ map: this.clusterTex })
     );
-    clusterScreen.position.set(0, 0, 0.009);
+    clusterScreen.position.set(0, 0, 0.011);
     clusterScreen.name = 'ClusterScreen';
     this.clusterGroup.add(clusterScreen);
-    this.root.add(this.clusterGroup);
+    dashGroup.add(this.clusterGroup);
 
-    // --- 2. CarPlay 中控顯示幕：懸浮式螢幕，立在儀表台上方支架上 ---
-    // Mo 2026-12-13 截圖：上一版中心 y=1.43、邊框高 0.30，下緣 y≈1.282，
-    // 埋進儀表台頂面（y=1.30）約 1.8cm，顯示面下緣 y≈1.294 也在台面下，
-    // 音樂／導航／車控三顆按鈕被台面切掉一半。現在中心抬到 y=1.49，
-    // 邊框下緣 y≈1.342、顯示面下緣 y≈1.354，整塊螢幕完整露出在台面上方，
-    // 下方支架柱＋底座落在台面上（見下方 CarPlayMount），不穿進儀表台。
-    // 頂緣 y≈1.638 低於駕駛眼睛 1.69，不擋前方道路；下緣在開關列
-    // （頂 y≈1.325）上方，不擋開關列；左緣 x≈0.045 不擋雙圓表。
+    // --- 2. CarPlay 中控顯示幕：嵌入面板中央，同平面由下而上傾斜 ---
     this.carplayGroup.name = 'CarPlayScreen';
-    this.carplayGroup.position.set(0.28, 1.49, -1.45);
-    this.carplayGroup.rotation.set(-0.14, -0.10, 0);
-    const carplayBezel = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.30, 0.02), bezelMat);
+    this.carplayGroup.position.set(0.2, 0.06, 0.004);
+    const carplayRecess = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.32, 0.008), ventMat);
+    carplayRecess.position.z = -0.004;
+    carplayRecess.name = 'CarPlayRecess';
+    this.carplayGroup.add(carplayRecess);
+    const carplayBezel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.3, 0.02), bezelMat);
     carplayBezel.name = 'CarPlayBezel';
     this.carplayGroup.add(carplayBezel);
     this.carplayCanvas = document.createElement('canvas');
@@ -1267,100 +1499,22 @@ export class CampervanController {
     this.carplayTex = new THREE.CanvasTexture(this.carplayCanvas);
     this.carplayTex.colorSpace = THREE.SRGBColorSpace;
     const carplayScreen = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.44, 0.275),
+      new THREE.PlaneGeometry(0.49, 0.275),
       new THREE.MeshBasicMaterial({ map: this.carplayTex })
     );
-    carplayScreen.position.set(0, 0, 0.012);
+    carplayScreen.position.set(0, 0, 0.011);
     carplayScreen.name = 'CarPlayDisplay';
     this.carplayGroup.add(carplayScreen);
-    // 螢幕支架：支架柱從邊框下緣往下連到儀表台頂面，底座平貼台面，
-    // 像真的懸浮式中控螢幕。柱身下端埋入台面少許是安裝接合，不是螢幕埋入。
-    const mount = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.11, 0.05), darkTrim);
-    mount.position.set(0, -0.195, -0.015);
-    mount.name = 'CarPlayMount';
-    this.carplayGroup.add(mount);
-    const mountBase = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.018, 0.13), darkTrim);
-    mountBase.position.set(0, -0.198, -0.01);
-    mountBase.rotation.x = 0.14; // 抵銷螢幕傾角，底座平貼儀表台頂面
-    mountBase.name = 'CarPlayMountBase';
-    this.carplayGroup.add(mountBase);
-    this.root.add(this.carplayGroup);
-
-    // --- 3. 駕駛座面板觸控開關列：貼在 Dashboard 前表面上的一排大開關 ---
-    // Mo 指定：底部面板功能全部移到駕駛座面板（車燈／左／雙閃／右觸控開關，
-    // 手煞車在面板下面做拉把）。一張畫布畫四格，白點瞄準與點按共用。
-    // 位置實測（2026-12-11 截圖重現）：GLB Dashboard 盒體中心 (0,1.18,-1.62)、
-    // 尺寸 1.74×0.24×0.42，前表面在 z=-1.41、y 1.06..1.30。上一版把開關列
-    // 放在 z=-1.46，整排埋進盒體裡面，坐進駕駛座完全看不到。現在貼在前表面
-    // 外（z=-1.392，凸出約 2cm），x 左移置中，坐下第一眼就看得到四格。
-    this.signalPodGroup.name = 'SignalPod';
-    this.signalPodGroup.position.set(0.03, 1.255, -1.39);
-    this.signalPodGroup.rotation.x = -0.18;
-    const podHousing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.035), darkTrim);
-    podHousing.name = 'SignalPodHousing';
-    this.signalPodGroup.add(podHousing);
-    this.signalPodCanvas = document.createElement('canvas');
-    this.signalPodCanvas.width = 1024;
-    this.signalPodCanvas.height = 192;
-    this.signalPodCtx = this.signalPodCanvas.getContext('2d');
-    this.signalPodTex = new THREE.CanvasTexture(this.signalPodCanvas);
-    this.signalPodTex.colorSpace = THREE.SRGBColorSpace;
-    const podFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.60, 0.128),
-      new THREE.MeshBasicMaterial({ map: this.signalPodTex })
+    const screenGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.008, 0.005),
+      new THREE.MeshStandardMaterial({ color: '#0b2e2a', emissive: new THREE.Color('#2ee6c8'), emissiveIntensity: 1.7, roughness: 0.3 })
     );
-    podFace.position.set(0, 0, 0.019);
-    podFace.name = 'SignalPodFace';
-    this.signalPodGroup.add(podFace);
-    this.root.add(this.signalPodGroup);
+    screenGlow.position.set(0, -0.162, 0.008);
+    screenGlow.name = 'CarPlayGlowStrip';
+    this.carplayGroup.add(screenGlow);
+    dashGroup.add(this.carplayGroup);
 
-    // --- 3b. 自動駕駛觸控按鈕（2026-12-13 Mo）：開關列右邊一顆圓形大按鈕，
-    // 綠色光環＋🤖自動駕駛字牌，坐下第一眼看得到、白點指得到、手指點得到。
-    // 按下開 CarPlay 自動駕駛地圖頁設定路線；行駛中光環亮綠燈。 ---
-    this.autopilotGroup.name = 'AutopilotButton';
-    this.autopilotGroup.position.set(0.42, 1.175, -1.39);
-    this.autopilotGroup.rotation.x = -0.18;
-    const apHousing = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.14, 0.035), darkTrim);
-    apHousing.name = 'AutopilotHousing';
-    this.autopilotGroup.add(apHousing);
-    this.autopilotRingMat = new THREE.MeshStandardMaterial({
-      color: '#0d2b1a', emissive: new THREE.Color('#22c55e'), emissiveIntensity: 0.55, roughness: 0.35,
-    });
-    const apRing = new THREE.Mesh(new THREE.TorusGeometry(0.041, 0.008, 10, 32), this.autopilotRingMat);
-    apRing.position.set(0, 0.018, 0.022);
-    apRing.name = 'AutopilotRing';
-    this.autopilotGroup.add(apRing);
-    const apCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.04, 0.016, 28),
-      new THREE.MeshStandardMaterial({ color: '#123d2a', roughness: 0.3, metalness: 0.4 })
-    );
-    apCap.rotation.x = Math.PI / 2;
-    apCap.position.set(0, 0.018, 0.02);
-    apCap.name = 'AutopilotCap';
-    this.autopilotGroup.add(apCap);
-    const apCanvas = document.createElement('canvas');
-    apCanvas.width = 384; apCanvas.height = 320;
-    const apCtx = apCanvas.getContext('2d');
-    if (apCtx) {
-      apCtx.clearRect(0, 0, 384, 320);
-      apCtx.textAlign = 'center';
-      apCtx.font = 'bold 92px sans-serif';
-      apCtx.fillText('🤖', 192, 118);
-      apCtx.fillStyle = '#a7f3c9';
-      apCtx.font = 'bold 58px sans-serif';
-      apCtx.fillText('自動駕駛', 192, 292);
-    }
-    const apTex = new THREE.CanvasTexture(apCanvas);
-    apTex.colorSpace = THREE.SRGBColorSpace;
-    const apFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.155, 0.129),
-      new THREE.MeshBasicMaterial({ map: apTex, transparent: true })
-    );
-    apFace.position.set(0, 0, 0.031);
-    apFace.name = 'AutopilotFace';
-    this.autopilotGroup.add(apFace);
-    this.root.add(this.autopilotGroup);
-
+    // --- 3. 手煞車拉把（實體按鈕列已移除，車燈／方向燈／雙閃／自動駕駛都在 CarPlay）---
     // --- 4. 手煞車拉把：面板下方中央，像真的手煞車拉桿 ---
     // 標籤牌貼在 Dashboard 前表面（z=-1.41 外側）開關列左下方，上一版標籤
     // 在 z=-1.50 埋進面板盒體裡看不到。拉把底座在面板下方，握把朝駕駛抬起，
@@ -1368,10 +1522,16 @@ export class CampervanController {
     this.handbrakeGroup.name = 'HandbrakeLever';
     this.handbrakeGroup.position.set(-0.04, 1.06, -1.34);
     const bootMat = new THREE.MeshStandardMaterial({ color: '#2a2118', roughness: 0.85, metalness: 0.05 });
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.07, 0.36), bootMat);
-    boot.position.set(0, -0.02, 0.06);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.045, 0.24), bootMat);
+    boot.position.set(0, -0.055, 0.02);
     boot.name = 'HandbrakeBoot';
     this.handbrakeGroup.add(boot);
+    // 細支架連回儀表台下護板（扶手台拿掉後拉把不懸空）
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.04, 0.34), bootMat);
+    bracket.name = 'HandbrakeBracket';
+    bracket.position.set(0, -0.09, -0.12);
+    bracket.rotation.x = 0.18;
+    this.handbrakeGroup.add(bracket);
     // 拉把支點在前方，拉起時把手往上往駕駛方向抬，放下時斜躺。
     this.handbrakeLever.name = 'HandbrakeLeverArm';
     this.handbrakeLever.position.set(0, 0.02, -0.10);
@@ -1394,51 +1554,16 @@ export class CampervanController {
     releaseBtn.name = 'HandbrakeReleaseButton';
     this.handbrakeLever.add(releaseBtn);
     this.handbrakeGroup.add(this.handbrakeLever);
-    // 「手煞車」標籤牌＋紅色指示燈（拉起時亮）
-    const labelCanvas = document.createElement('canvas');
-    labelCanvas.width = 384;
-    labelCanvas.height = 96;
-    const lctx = labelCanvas.getContext('2d');
-    if (lctx) {
-      lctx.fillStyle = '#1d1710';
-      lctx.fillRect(0, 0, 384, 96);
-      lctx.strokeStyle = '#c9a86a';
-      lctx.lineWidth = 4;
-      lctx.strokeRect(4, 4, 376, 88);
-      lctx.fillStyle = '#ffe9c4';
-      lctx.font = 'bold 52px sans-serif';
-      lctx.textAlign = 'center';
-      lctx.fillText('🛑 手煞車', 192, 66);
-    }
-    const labelTex = new THREE.CanvasTexture(labelCanvas);
-    labelTex.colorSpace = THREE.SRGBColorSpace;
-    const labelPlate = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.20, 0.05),
-      new THREE.MeshBasicMaterial({ map: labelTex })
-    );
-    labelPlate.position.set(0.07, 0.10, -0.045);
-    labelPlate.rotation.x = -0.18;
-    labelPlate.name = 'HandbrakeLabel';
-    this.handbrakeGroup.add(labelPlate);
-    this.handbrakeLampMat = new THREE.MeshStandardMaterial({
-      color: '#3c110e', emissive: new THREE.Color('#ff2b1e'), emissiveIntensity: 0.1, roughness: 0.4,
-    });
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), this.handbrakeLampMat);
-    lamp.position.set(0.21, 0.10, -0.035);
-    lamp.name = 'HandbrakeLamp';
-    this.handbrakeGroup.add(lamp);
     this.root.add(this.handbrakeGroup);
     this.syncHandbrakeLever();
 
     this.drawCluster();
     this.drawCarPlay();
-    this.drawSignalPod();
   }
 
   // --- 方向燈／雙閃／煞車燈狀態操作 ---
   public setTurnSignal(mode: TurnSignalMode): void {
     this.turnSignal = mode;
-    this.drawSignalPod();
     this.drawCluster();
   }
 
@@ -1451,20 +1576,17 @@ export class CampervanController {
     } else {
       this.turnSignal = side;
     }
-    this.drawSignalPod();
     this.drawCluster();
   }
 
   public pressHazard(): void {
     this.turnSignal = this.turnSignal === 'hazard' ? 'off' : 'hazard';
-    this.drawSignalPod();
     this.drawCluster();
   }
 
   public toggleBrakeTest(): boolean {
     this.brakeTestOn = !this.brakeTestOn;
     this.syncHandbrakeLever();
-    this.drawSignalPod();
     this.drawCluster();
     return this.brakeTestOn;
   }
@@ -1511,7 +1633,6 @@ export class CampervanController {
   public setAutopilotOn(on: boolean): void {
     if (this.autopilotOn === on) return;
     this.autopilotOn = on;
-    if (this.autopilotRingMat) this.autopilotRingMat.emissiveIntensity = on ? 2.8 : 0.55;
     this.drawCluster();
     this.drawCarPlay();
   }
@@ -1545,7 +1666,7 @@ export class CampervanController {
   public hitTestDashboard(
     raycaster: THREE.Raycaster
   ): { kind: DashboardAction; uv?: { x: number; y: number } } | null {
-    for (const group of [this.autopilotGroup, this.clusterGroup, this.carplayGroup, this.signalPodGroup, this.handbrakeGroup]) {
+    for (const group of [this.clusterGroup, this.carplayGroup, this.handbrakeGroup]) {
       group.updateMatrixWorld(true);
       const hits = raycaster.intersectObject(group, true);
       const hit = hits.find((h) => h.distance <= 2.4);
@@ -1557,8 +1678,6 @@ export class CampervanController {
         obj.name !== 'ClusterScreen' &&
         obj.name !== 'CarPlayDisplay' &&
         obj.name !== 'CarPlayBezel' &&
-        obj.name !== 'SignalPodFace' &&
-        obj.name !== 'AutopilotButton' &&
         obj.name !== 'HandbrakeLever'
       ) {
         obj = obj.parent;
@@ -1571,13 +1690,6 @@ export class CampervanController {
       // 點到螢幕邊框也算點螢幕本體，開大面板（預設音樂頁）。
       if (obj.name === 'CarPlayBezel') return { kind: 'carplay' };
       if (obj.name === 'HandbrakeLever') return { kind: 'handbrake' };
-      if (obj.name === 'AutopilotButton') return { kind: 'autopilot' };
-      // 面板觸控開關列：一張畫布分四格，依 uv.x 判斷按到哪一格
-      const u = hit.uv ? hit.uv.x : 0.5;
-      if (u < 0.25) return { kind: 'headlight' };
-      if (u < 0.5) return { kind: 'signal_left' };
-      if (u < 0.75) return { kind: 'signal_hazard' };
-      return { kind: 'signal_right' };
     }
     return null;
   }
@@ -1792,6 +1904,32 @@ export class CampervanController {
     this.clusterTex.needsUpdate = true;
   }
 
+  /** CarPlay 小螢幕上方閃爍的附近自動停車場提示（待機／主畫面共用）。 */
+  private drawParkingAlert(ctx: CanvasRenderingContext2D, w: number, y: number): void {
+    const text = this.clusterInfo.parkingAlertText;
+    if (!text) return;
+    const bright = Math.floor(performance.now() / 450) % 2 === 0;
+    ctx.save();
+    ctx.fillStyle = bright ? 'rgba(146,84,8,0.97)' : 'rgba(2,105,161,0.97)';
+    ctx.beginPath();
+    ctx.roundRect(12, y, w - 24, 48, 14);
+    ctx.fill();
+    ctx.strokeStyle = bright ? '#fbbf24' : '#7dd3fc';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#fff7d6';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let fontSize = 25;
+    ctx.font = `bold ${fontSize}px sans-serif`;
+    while (ctx.measureText(text).width > w - 44 && fontSize > 17) {
+      fontSize -= 1;
+      ctx.font = `bold ${fontSize}px sans-serif`;
+    }
+    ctx.fillText(text, w / 2, y + 25);
+    ctx.restore();
+  }
+
   private drawCarPlay(): void {
     const ctx = this.carplayCtx;
     if (!ctx) return;
@@ -1842,6 +1980,7 @@ export class CampervanController {
       ctx.font = 'bold 24px sans-serif';
       ctx.fillText('點電源開啟 CarPlay・點遙控器開啟圖碼操控', w / 2, cy + 142);
       ctx.textAlign = 'left';
+      this.drawParkingAlert(ctx, w, 10);
       this.carplayTex.needsUpdate = true;
       return;
     }
@@ -1950,44 +2089,8 @@ export class CampervanController {
     ctx.moveTo(w - 38, 16);
     ctx.lineTo(w - 38, 38);
     ctx.stroke();
+    this.drawParkingAlert(ctx, w, 58);
     this.carplayTex.needsUpdate = true;
-  }
-
-  private drawSignalPod(): void {
-    const ctx = this.signalPodCtx;
-    if (!ctx) return;
-    const w = this.signalPodCanvas.width;
-    const h = this.signalPodCanvas.height;
-    ctx.fillStyle = '#1d1710';
-    ctx.fillRect(0, 0, w, h);
-    // 方向燈／雙閃格子跟車外燈與儀表箭頭同節奏閃爍（blinkOn 同步）。
-    const leftActive = this.turnSignal === 'left' || this.turnSignal === 'hazard';
-    const rightActive = this.turnSignal === 'right' || this.turnSignal === 'hazard';
-    const cells: { label: string; sub: string; active: boolean; lit: boolean; color: string }[] = [
-      { label: '💡 車燈', sub: this.headlightsOn ? '開' : '關', active: this.headlightsOn, lit: this.headlightsOn, color: '#ffd76a' },
-      { label: '◀ 左', sub: '方向燈', active: leftActive, lit: leftActive && this.blinkOn, color: '#ffb020' },
-      { label: '⚠ 雙閃', sub: '警示燈', active: this.turnSignal === 'hazard', lit: this.turnSignal === 'hazard' && this.blinkOn, color: '#ffb020' },
-      { label: '右 ▶', sub: '方向燈', active: rightActive, lit: rightActive && this.blinkOn, color: '#ffb020' },
-    ];
-    cells.forEach((cell, i) => {
-      const x = (w / 4) * i;
-      ctx.fillStyle = cell.lit ? 'rgba(255,183,71,0.30)' : cell.active ? 'rgba(255,255,255,0.13)' : 'rgba(255,255,255,0.05)';
-      ctx.beginPath();
-      ctx.roundRect(x + 8, 10, w / 4 - 16, h - 20, 22);
-      ctx.fill();
-      ctx.strokeStyle = cell.lit ? cell.color : cell.active ? 'rgba(255,233,196,0.8)' : 'rgba(201,168,106,0.55)';
-      ctx.lineWidth = cell.lit ? 7 : 4;
-      ctx.stroke();
-      ctx.fillStyle = cell.lit ? '#fff3d6' : cell.active ? '#ffe9c4' : '#d8c9ae';
-      ctx.font = 'bold 62px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(cell.label, x + w / 8, 92);
-      ctx.font = 'bold 40px sans-serif';
-      ctx.fillStyle = cell.lit ? cell.color : 'rgba(216,201,174,0.75)';
-      ctx.fillText(cell.sub, x + w / 8, 152);
-      ctx.textAlign = 'left';
-    });
-    this.signalPodTex.needsUpdate = true;
   }
 
   private applyHeadlightVisuals(nightFactor: number): void {
@@ -2132,8 +2235,7 @@ export class CampervanController {
     }
     if (this.blinkOn !== this.lastBlinkOn) {
       this.lastBlinkOn = this.blinkOn;
-      this.drawSignalPod();
-      this.drawCluster();
+        this.drawCluster();
     }
     // 雨刷掃動：開啟時約 1.1 秒一個來回，兩支同向一起往駕駛側
     // 掃弧（停放朝 +X 水平，rotation.z 正轉往上），關閉回停放。

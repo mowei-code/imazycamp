@@ -58,6 +58,8 @@ export class CamperCabinSystem {
 
   private vanRoot: THREE.Group;
   private slidingDoor: THREE.Object3D | null = null;
+  /** 側滑門玻璃材質（main 註冊進車窗變色隱蔽系統）。 */
+  public slidingDoorGlassMat: THREE.MeshStandardMaterial | null = null;
   private doorBasePos = new THREE.Vector3();
   private doorOpenAlpha = 0;
 
@@ -126,6 +128,10 @@ export class CamperCabinSystem {
       } else if (obj.name === 'SlidingDoor') {
         this.slidingDoor = obj;
         this.doorBasePos.copy(obj.position);
+      } else if (obj.name === 'SlidingDoor_Glass' && (obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        this.slidingDoorGlassMat = (mesh.material as THREE.MeshStandardMaterial).clone();
+        mesh.material = this.slidingDoorGlassMat;
       } else if (obj.name === 'CabinLampMesh' && (obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         this.cabinLampMat = (mesh.material as THREE.MeshStandardMaterial).clone();

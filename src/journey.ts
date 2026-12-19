@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GearType, Obstacle } from './types';
 import { attachParkedCar } from './parkedCars';
+import { PAID_PARKING_LOTS } from './parkingLots';
 import {
   CONNECTOR_LENGTH, CONNECTOR_MERGE_ARC, CONNECTOR_RAIL_OFFSET, CONNECTOR_SOUTH_ARC,
   connectorHeightAtArc, getConnectorPointAtArc, getConnectorProgress,
@@ -1083,6 +1084,64 @@ function textSprite(text: string, scale = 1, bg = 'rgba(24,34,30,0.82)', fg = '#
   return sp;
 }
 
+/** 停車場實體標示（2026-12-18 Mo：標示牌浮空、車穿過）：
+ *  牌面一律背板＋雙面字面固定在柱體／機身上；格號與禁停字改地面標線。 */
+function parkingSignTexture(lines: string[], bg: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 768; c.height = lines.length > 1 ? 320 : 160;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.roundRect(4, 4, c.width - 8, c.height - 8, 30); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.roundRect(10, 10, c.width - 20, c.height - 20, 24); ctx.stroke();
+  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  lines.forEach((line, i) => {
+    ctx.font = `bold ${lines.length > 1 && i > 0 ? 58 : 72}px "PingFang TC","Microsoft JhengHei",sans-serif`;
+    ctx.fillText(line, c.width / 2, c.height * (i + 0.5) / lines.length, c.width - 60);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  return tex;
+}
+function parkingPlaque(parent: THREE.Object3D, text: string, w: number, h: number,
+  x: number, y: number, z: number, ry: number, bg: string): void {
+  const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.name = 'parking-sign-plaque';
+  box(g, w, h, 0.045, 0, 0, 0, 0x394353, { rough: 0.5 });
+  const tex = parkingSignTexture([text], bg);
+  for (const side of [1, -1]) {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.03, h - 0.03),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
+    face.position.z = side * 0.026; if (side < 0) face.rotation.y = Math.PI;
+    g.add(face);
+  }
+  parent.add(g);
+}
+function parkingGroundMark(parent: THREE.Object3D, text: string, w: number, h: number,
+  x: number, y: number, z: number, rz: number, bg: string): void {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+    new THREE.MeshStandardMaterial({ map: parkingSignTexture([text], bg), roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.rotation.set(-Math.PI / 2, 0, rz); m.position.set(x, y, z);
+  m.receiveShadow = true; m.name = 'parking-ground-mark'; parent.add(m);
+}
+/** 雙立柱牌：柱腳落地、牌面鎖在柱上，位置由呼叫端放在車道外。 */
+function parkingPoleSign(parent: THREE.Object3D, lines: string[], bg: string,
+  x: number, groundY: number, z: number, ry: number, w = 3.0): void {
+  const g = new THREE.Group(); g.position.set(x, groundY, z); g.rotation.y = ry; g.name = 'parking-gate-sign';
+  for (const px of [-w / 2 + 0.3, w / 2 - 0.3]) {
+    cyl(g, 0.055, 0.055, 3.15, px, 1.575, -0.09, 0x6b7682, { rough: 0.35 });
+    box(g, 0.34, 0.1, 0.34, px, 0.05, -0.09, 0x394353, { rough: 0.6 });
+  }
+  box(g, w, 1.15, 0.07, 0, 2.55, 0, 0x394353, { rough: 0.5 });
+  const tex = parkingSignTexture(lines, bg);
+  for (const side of [1, -1]) {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, 1.09),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
+    face.position.set(0, 2.55, side * 0.041); if (side < 0) face.rotation.y = Math.PI;
+    g.add(face);
+  }
+  parent.add(g);
+}
+
 function signBoard(text: string, sub: string, w = 4.6, h = 1.5): THREE.Group {
   const g = new THREE.Group();
   const c = document.createElement('canvas');
@@ -1806,29 +1865,32 @@ export class JourneySystem {
     sofa.position.set(cx, fy, 3.55);
     const sofaMat = texMat(fabricTexture('#5f9e8f', 'rgba(255,255,255,0.16)', [7, 4]), 0.98);
     const sofaDarkMat = texMat(fabricTexture('#4f887b', 'rgba(255,255,255,0.14)', [7, 4]), 0.98);
-    roundedBox(sofa, 3.85, 0.58, 1.32, 0, 0.42, 0, 0x5f9e8f, { material: sofaDarkMat, radius: 0.12 });
-    roundedBox(sofa, 3.85, 1.12, 0.38, 0, 0.98, 0.55, 0x548c7e, { material: sofaDarkMat, radius: 0.14 });
+    // 座高 0.58m（2026-12-18 Mo：第三人稱兩人被沙發包住）——
+    // 原座墊頂 0.92m 太高、坐姿臀部陷進座墊 0.4m；整座比例
+    // 降到真實沙發高度，臀貼座墊、腳掌落地、背靠靠墊不包人。
+    roundedBox(sofa, 3.85, 0.42, 1.32, 0, 0.28, 0, 0x5f9e8f, { material: sofaDarkMat, radius: 0.12 });
+    roundedBox(sofa, 3.85, 1.0, 0.38, 0, 0.78, 0.55, 0x548c7e, { material: sofaDarkMat, radius: 0.14 });
     for (const side of [-1, 1]) {
-      roundedBox(sofa, 0.48, 0.92, 1.38, side * 1.92, 0.72, 0, 0x548c7e, { material: sofaDarkMat, radius: 0.16 });
+      roundedBox(sofa, 0.48, 0.75, 1.38, side * 1.92, 0.55, 0, 0x548c7e, { material: sofaDarkMat, radius: 0.16 });
       cyl(sofa, 0.045, 0.065, 0.22, side * 1.72, 0.08, -0.48, 0x4e3018, { material: darkWoodMat });
       cyl(sofa, 0.045, 0.065, 0.22, side * 1.72, 0.08, 0.48, 0x4e3018, { material: darkWoodMat });
     }
     for (const x of [-0.88, 0.88]) {
-      roundedBox(sofa, 1.62, 0.28, 1.08, x, 0.78, -0.05, 0x74b3a2, { material: sofaMat, radius: 0.11 });
-      roundedBox(sofa, 1.58, 0.82, 0.26, x, 1.12, 0.36, 0x6cab9c, { material: sofaMat, radius: 0.12, rx: -0.08 });
-      tubeBetween(sofa, new THREE.Vector3(x - 0.76, 0.91, -0.57), new THREE.Vector3(x + 0.76, 0.91, -0.57), 0.012, 0x3f7467, { cast: false });
-      for (const bx of [-0.42, 0, 0.42]) sphere(sofa, 0.035, x + bx, 1.16, 0.215, 0x3f7467, { sz: 0.35, cast: false });
+      roundedBox(sofa, 1.62, 0.24, 1.08, x, 0.46, -0.05, 0x74b3a2, { material: sofaMat, radius: 0.11 });
+      roundedBox(sofa, 1.58, 0.72, 0.26, x, 0.88, 0.36, 0x6cab9c, { material: sofaMat, radius: 0.12, rx: -0.08 });
+      tubeBetween(sofa, new THREE.Vector3(x - 0.76, 0.57, -0.57), new THREE.Vector3(x + 0.76, 0.57, -0.57), 0.012, 0x3f7467, { cast: false });
+      for (const bx of [-0.42, 0, 0.42]) sphere(sofa, 0.035, x + bx, 0.92, 0.215, 0x3f7467, { sz: 0.35, cast: false });
     }
-    const pillow1 = roundedBox(sofa, 0.66, 0.66, 0.2, -1.28, 1.08, 0.28, 0xf2c14e, {
+    const pillow1 = roundedBox(sofa, 0.6, 0.6, 0.2, -1.42, 0.82, 0.32, 0xf2c14e, {
       material: texMat(fabricTexture('#e9b84a', 'rgba(255,255,255,0.2)', [5, 5]), 0.98), radius: 0.14, rz: 0.13, rx: -0.1,
     });
-    const pillow2 = roundedBox(sofa, 0.62, 0.62, 0.2, 1.32, 1.06, 0.28, 0xe8834f, {
+    const pillow2 = roundedBox(sofa, 0.58, 0.58, 0.2, 1.44, 0.8, 0.32, 0xe8834f, {
       material: texMat(fabricTexture('#d97742', 'rgba(255,255,255,0.18)', [5, 5]), 0.98), radius: 0.14, rz: -0.1, rx: -0.08,
     });
     pillow1.castShadow = pillow2.castShadow = true;
     const throwMat = texMat(fabricTexture('#c8553d', 'rgba(255,240,210,0.22)', [6, 3]), 0.99);
-    roundedBox(sofa, 0.78, 0.09, 1.15, -1.55, 0.98, -0.08, 0xc8553d, { material: throwMat, radius: 0.035, rz: 0.04 });
-    roundedBox(sofa, 0.78, 0.72, 0.08, -1.55, 0.66, -0.62, 0xc8553d, { material: throwMat, radius: 0.03 });
+    roundedBox(sofa, 0.78, 0.09, 1.15, -1.55, 0.66, -0.08, 0xc8553d, { material: throwMat, radius: 0.035, rz: 0.04 });
+    roundedBox(sofa, 0.78, 0.55, 0.08, -1.55, 0.4, -0.62, 0xc8553d, { material: throwMat, radius: 0.03 });
     for (let i = 0; i < 7; i++) box(sofa, 0.035, 0.16, 0.015, -1.86 + i * 0.1, 0.24, -0.66, 0xf2d492, { cast: false });
     g.add(sofa);
 
@@ -2896,7 +2958,14 @@ export class JourneySystem {
     // 家門口車道匯入缺口，護欄從匯入點之後才開始）
     for (const side of [-1, 1]) {
       const gaps = HIGHWAY_STORES.filter((st) => st.side === side)
-        .map((st) => [st.z - 17, st.z + 17] as const).sort((a, b) => b[0] - a[0]);
+        .map((st) => [st.z - 17, st.z + 17] as const);
+      // 斜對面後方智慧停車場閘門缺口（全家東側、7-Eleven 西側，
+      // 閘門在店門後方 28m）：護欄只開入口車道寬，與停車場座標同步。
+      for (const lot of PAID_PARKING_LOTS) {
+        if (lot.id === 'familymart' && side > 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
+        if (lot.id === 'seven' && side < 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
+      }
+      gaps.sort((a, b) => b[0] - a[0]);
       if (side > 0) gaps.unshift([-72, -44]);
       let cursor = -44;
       const railSeg = (zTop: number, zBot: number) => {
@@ -2927,6 +2996,14 @@ export class JourneySystem {
       if (getConnectorProgress(tx, tz).dist < 9) tx = HIGHWAY_X - 36;
       // 家前停車場不要長樹
       if (tx > 176 && tx < 204 && tz > -33 && tz < -6) tx -= 28;
+      // 收費充電停車場不要長樹（格位／通道／閘門淨空）
+      for (const lot of PAID_PARKING_LOTS) {
+        if ((lot.id === 'familymart' || lot.id === 'seven') &&
+            tx > lot.bounds.minX - 10 && tx < lot.bounds.maxX + 4 &&
+            tz > lot.bounds.minZ - 4 && tz < lot.bounds.maxZ + 4) {
+          tx += lot.id === 'familymart' ? 22 : -28;
+        }
+      }
       // 便利商店建築／停車區不要長樹
       for (const st of HIGHWAY_STORES) {
         if (Math.abs(tz - st.z) < 20 && Math.sign(tx - HIGHWAY_X) === st.side && Math.abs(tx - HIGHWAY_X) < 30) {
@@ -2961,6 +3038,11 @@ export class JourneySystem {
       for (const st of HIGHWAY_STORES) {
         if (st.side === side && Math.abs(lz - st.z) < 21) {
           lz = st.z + (lz < st.z ? -26 : 26);
+        }
+        // 收費停車場閘門口不立路燈桿擋車
+        for (const lot of PAID_PARKING_LOTS) {
+          if (lot.id === 'familymart' && side > 0 && Math.abs(lz - lot.gate.z) < 8) lz = lot.gate.z + (lz < lot.gate.z ? -12 : 12);
+          if (lot.id === 'seven' && side < 0 && Math.abs(lz - lot.gate.z) < 8) lz = lot.gate.z + (lz < lot.gate.z ? -12 : 12);
         }
       }
       dummy.scale.setScalar(1);
@@ -3354,9 +3436,7 @@ export class JourneySystem {
       box(parent, 0.55, 1.7, 0.55, gx, fy + 0.85, -10.5, 0xd8cfbc);
       sphere(parent, 0.34, gx, fy + 1.95, -10.5, 0x3e7d4e);
     }
-    const homeSign = textSprite('🏠 MAZYLAB', 0.85, 'rgba(20,60,44,0.92)');
-    homeSign.position.set(211.5, fy + 2.2, -12.5);
-    parent.add(homeSign);
+    parkingPlaque(parent, '🏠 MAZYLAB', 1.5, 0.34, 210.12, fy + 1.15, -10.5, Math.PI / 2, 'rgba(20,60,44,0.96)');
     // 車道外側植栽（東側彎道外緣）
     for (const [hx, hz] of [[222.5, -18], [223.5, -27], [221.5, -37], [217.5, -47]] as const) {
       cyl(parent, 0.36, 0.3, 0.55, hx, fy + 0.28, hz, 0xc8553d);
@@ -3390,9 +3470,7 @@ export class JourneySystem {
         box(g, 7.5, 0.03, 0.18, HOME_PARK_STALL_X, fy + 0.035, zc + dz, 0xf5f0dc, { cast: false });
       box(g, 0.18, 0.03, 3.8, 180.7, fy + 0.035, zc, 0xf5f0dc, { cast: false });
       box(g, 0.18, 0.03, 3.8, 188.2, fy + 0.035, zc, 0xf5f0dc, { cast: false });
-      const num = textSprite(`${i + 1}`, 0.6, 'rgba(20,60,120,0.92)');
-      num.position.set(181.9, fy + 0.9, zc);
-      g.add(num);
+      parkingGroundMark(g, `${i + 1}`, 1.25, 0.62, 186.7, fy + 0.06, zc, Math.PI / 2, 'rgba(20,60,120,0.96)');
       box(g, 0.22, 0.16, 1.9, 181.5, fy + 0.08, zc, 0xf2c14e, { cast: false });
     });
     // 5 號格已有車（真實模型，車頭朝西）
@@ -3422,24 +3500,17 @@ export class JourneySystem {
     for (let i = 0; i < 11; i++)
       box(arm, 0.09, 0.16, 0.52, 0, 0, -0.3 - i * 0.52, i % 2 ? 0xffffff : 0xe1251b, { cast: false });
     this.homeGateArm = arm;
-    const gateSign = textSprite('🅿 收費停車場', 0.85, 'rgba(20,60,120,0.94)');
-    gateSign.position.set(202.4, fy + 2.7, -19.4);
-    g.add(gateSign);
-    const feeSign = textSprite('出場請先繳費 NT$30／次', 0.5, 'rgba(150,24,30,0.94)');
-    feeSign.position.set(200.6, fy + 2.15, -15.2);
-    g.add(feeSign);
-    cyl(g, 0.06, 0.06, 2.6, 202.4, fy + 1.3, -15.2, 0x6b7682, { rough: 0.35 });
-    const pSign = textSprite('P', 0.9, 'rgba(20,60,200,0.95)');
-    pSign.position.set(202.4, fy + 2.85, -15.2);
-    g.add(pSign);
+    // 閘門牌雙立柱立在開口北側圍籬邊；牌面 z-15.9..-12.9，
+    // 與開口 z-22.2..-16.6 保留 0.7m 淨空，不浮在車道上也不侵入開口。
+    parkingPoleSign(g, ['🅿 收費停車場', '出場請先繳費 NT$30／次'], 'rgba(20,60,120,0.97)',
+      202.4, fy, -14.4, Math.PI / 2);
     // 收費機：螢幕、票口、按鍵（閘門內側，出場繳費點）
     roundedBox(g, 0.6, 1.35, 0.5, 201.5, fy + 0.68, -14.7, 0x394353, { radius: 0.06 });
     box(g, 0.44, 0.34, 0.04, 201.5, fy + 1.08, -14.43, 0x9fe4ff, { emissive: 0x5fb6dd, cast: false });
     box(g, 0.34, 0.06, 0.04, 201.5, fy + 0.78, -14.43, 0x11161c, { cast: false });
     for (let i = 0; i < 3; i++) sphere(g, 0.035, 201.32 + i * 0.18, fy + 0.6, -14.43, 0xf2c14e, { cast: false });
-    const feeTag = textSprite('🎫 繳費機', 0.46, 'rgba(20,32,28,0.88)');
-    feeTag.position.set(201.5, fy + 1.8, -14.7);
-    g.add(feeTag);
+    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.02, 0.28, 201.5 + px, fy + 1.47, -14.7, 0x6b7682, { rough: 0.35 });
+    parkingPlaque(g, '🎫 繳費機', 0.68, 0.22, 201.5, fy + 1.68, -14.7, 0, 'rgba(20,32,28,0.96)');
     // 自動販賣機：紅機身、玻璃櫥窗飲料排、取物口（北東角不擋通道）
     const vm = new THREE.Group();
     vm.position.set(199.5, fy, -9.7);
@@ -3456,9 +3527,7 @@ export class JourneySystem {
     box(vm, 0.78, 0.34, 0.05, -0.12, 0.32, 0.39, 0x222831, { cast: false });
     box(vm, 0.2, 0.3, 0.04, 0.42, 1.45, 0.39, 0x9fe4ff, { emissive: 0x5fb6dd, cast: false });
     for (let i = 0; i < 4; i++) sphere(vm, 0.03, 0.42, 1.2 - i * 0.14, 0.4, 0xffffff, { cast: false });
-    const vmTag = textSprite('🥤 自動販賣機', 0.46, 'rgba(150,24,30,0.94)');
-    vmTag.position.set(199.5, fy + 2.35, -9.7);
-    g.add(vmTag);
+    parkingPlaque(vm, '🥤 自動販賣機', 1.0, 0.26, 0, 1.76, 0.4, 0, 'rgba(150,24,30,0.97)');
   }
 
   /**
@@ -3486,9 +3555,8 @@ export class JourneySystem {
       const stripe = box(parent, 5.6, 0.03, 0.34, HIGHWAY_X + side * STORE_STALL_CENTER_U, fy + 0.03, store.z - 4.4 + i * 2.2, 0xf2c14e, { cast: false });
       stripe.rotation.y = side * 0.42;
     }
-    const noPark = textSprite('🚫 出入口請勿停車', 0.72, 'rgba(120,72,10,0.92)');
-    noPark.position.set(HIGHWAY_X + side * 8.2, fy + 1.15, store.z);
-    parent.add(noPark);
+    parkingGroundMark(parent, '🚫 出入口請勿停車', 4.8, 1.0,
+      HIGHWAY_X + side * 9.7, fy + 0.065, store.z, -side * Math.PI / 2, 'rgba(120,72,10,0.96)');
     // 已停的其他車：佔用格各一台，自動駕駛必須換空位
     const occupied = STORE_STALL_OCCUPIED[store.id] ?? [];
     const colors = STORE_PARKED_CAR_COLORS[store.id] ?? [0x8a949e, 0xd8d3c8];
@@ -3589,11 +3657,8 @@ export class JourneySystem {
     sign.castShadow = true;
     g.add(sign);
     // 路邊立柱招牌（遠遠看得到）
-    cyl(parent, 0.12, 0.12, 5.6, HIGHWAY_X + side * 7.8, fy + 2.8, store.z + 24, 0x8a949e);
-    const poleSign = textSprite(`${store.shortName} 便利商店`, 1.35,
-      store.id === 'familymart' ? 'rgba(0,122,61,0.95)' : 'rgba(230,90,20,0.95)');
-    poleSign.position.set(HIGHWAY_X + side * 7.8, fy + 6.1, store.z + 24);
-    parent.add(poleSign);
+    cyl(parent, 0.12, 0.12, 6.4, HIGHWAY_X + side * 7.8, fy + 3.2, store.z + 24, 0x8a949e);
+    parkingPlaque(parent, `${store.shortName} 便利商店`, 3.4, 0.72, HIGHWAY_X + side * 7.8, fy + 5.95, store.z + 24, side > 0 ? -Math.PI / 2 : Math.PI / 2, store.id === 'familymart' ? 'rgba(0,122,61,0.97)' : 'rgba(230,90,20,0.97)');
     // 室內：天花燈條、貨架＋商品、冰箱、櫃檯
     for (const lz of [-5, 0, 5]) {
       const strip = box(g, 7.5, 0.08, 0.5, 0, 4.05, lz, 0xfff6e0, { emissive: 0xffe9b8, cast: false });
@@ -3827,10 +3892,8 @@ export class JourneySystem {
     sign.castShadow = true;
     g.add(sign);
     }
-    cyl(parent, 0.12, 0.12, 5.6, HIGHWAY_X + side * 7.8, fy + 2.8, store.z + 24, 0x8a949e);
-    const poleSign = textSprite(`${store.shortName} 便利商店`, 1.35, fm ? 'rgba(0,122,61,0.95)' : 'rgba(230,90,20,0.95)');
-    poleSign.position.set(HIGHWAY_X + side * 7.8, fy + 6.1, store.z + 24);
-    parent.add(poleSign);
+    cyl(parent, 0.12, 0.12, 6.4, HIGHWAY_X + side * 7.8, fy + 3.2, store.z + 24, 0x8a949e);
+    parkingPlaque(parent, `${store.shortName} 便利商店`, 3.4, 0.72, HIGHWAY_X + side * 7.8, fy + 5.95, store.z + 24, side > 0 ? -Math.PI / 2 : Math.PI / 2, fm ? 'rgba(0,122,61,0.97)' : 'rgba(230,90,20,0.97)');
     // 室內燈（2026-12-17 Mo：進店全黑）：沿店深三盞、位置依 dir 鏡像
     // （舊版 7-Eleven 一盞落在店外停車格）、強度加大並登記夜間補亮，
     // 日夜都明亮；天花加自發光燈條看得出有燈。
@@ -4034,10 +4097,8 @@ export class JourneySystem {
     sign.position.set(dir * 4.9, 4.65, 0);
     sign.castShadow = true;
     g.add(sign);
-    cyl(parent, 0.12, 0.12, 5.6, HIGHWAY_X + side * 7.8, fy + 2.8, store.z + 24, 0x8a949e);
-    const poleSign = textSprite('🤖 機器人咖啡', 1.35, 'rgba(28,31,36,0.95)');
-    poleSign.position.set(HIGHWAY_X + side * 7.8, fy + 6.1, store.z + 24);
-    parent.add(poleSign);
+    cyl(parent, 0.12, 0.12, 6.4, HIGHWAY_X + side * 7.8, fy + 3.2, store.z + 24, 0x8a949e);
+    parkingPlaque(parent, '🤖 機器人咖啡', 3.4, 0.72, HIGHWAY_X + side * 7.8, fy + 5.95, store.z + 24, side > 0 ? -Math.PI / 2 : Math.PI / 2, 'rgba(28,31,36,0.97)');
     // 暖燈串＋吊燈
     for (let i = 0; i < 9; i++) {
       const bz = -6.4 + i * 1.6;
@@ -5318,7 +5379,12 @@ export class JourneySystem {
     // 公路護欄（商店出入口缺口與建模一致；東側車道匯入缺口）
     for (const side of [-1, 1]) {
       const gaps: (readonly [number, number])[] = HIGHWAY_STORES.filter((st) => st.side === side)
-        .map((st) => [st.z - 17, st.z + 17] as const).sort((a, b) => b[0] - a[0]);
+        .map((st) => [st.z - 17, st.z + 17] as const);
+      for (const lot of PAID_PARKING_LOTS) {
+        if (lot.id === 'familymart' && side > 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
+        if (lot.id === 'seven' && side < 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
+      }
+      gaps.sort((a, b) => b[0] - a[0]);
       if (side > 0) gaps.unshift([-72, -44]);
       let cursor = -44;
       const seg = (zTop: number, zBot: number) => {
@@ -5335,6 +5401,11 @@ export class JourneySystem {
       for (const st of HIGHWAY_STORES) {
         if (st.side === side && Math.abs(lz - st.z) < 21) {
           lz = st.z + (lz < st.z ? -26 : 26);
+        }
+        // 收費停車場閘門口不立路燈桿擋車
+        for (const lot of PAID_PARKING_LOTS) {
+          if (lot.id === 'familymart' && side > 0 && Math.abs(lz - lot.gate.z) < 8) lz = lot.gate.z + (lz < lot.gate.z ? -12 : 12);
+          if (lot.id === 'seven' && side < 0 && Math.abs(lz - lot.gate.z) < 8) lz = lot.gate.z + (lz < lot.gate.z ? -12 : 12);
         }
       }
       circ(HIGHWAY_X + side * 5.6, lz, 0.16, '路燈桿');
@@ -5455,6 +5526,8 @@ export class JourneySystem {
     box(202.4, -26.4, 0.12, 4.2, '停車場圍籬');
     box(202.4, -12.4, 0.12, 4.2, '停車場圍籬');
     circ(202.4, -16.4, 0.42, '收費閘門');
+    circ(202.4, -15.6, 0.22, '停車場標示牌柱');
+    circ(202.4, -13.2, 0.22, '停車場標示牌柱');
     circ(201.5, -14.7, 0.42, '繳費機');
     box(199.5, -9.7, 0.62, 0.45, '自動販賣機');
     obs.push({ x: HOME_PARK_STALL_X, z: HOME_PARK_STALL_Z[4], radius: 0, hw: 2.18, hl: 0.92, yaw: Math.PI / 2, label: '停放車輛' });
@@ -5515,7 +5588,17 @@ export class JourneySystem {
         }
         return { x, z };
       }
-      let cx = THREE.MathUtils.clamp(x, HIGHWAY_X - (Math.abs(z + 640) < 20 ? 32 : 27), HIGHWAY_X + (Math.abs(z + 1080) < 20 ? 32 : 27));
+      let minWalkX = HIGHWAY_X - 27;
+      let maxWalkX = HIGHWAY_X + 27;
+      if (Math.abs(z + 640) < 20) minWalkX = HIGHWAY_X - 38;
+      if (Math.abs(z + 1080) < 20) maxWalkX = HIGHWAY_X + 38;
+      for (const lot of PAID_PARKING_LOTS) {
+        if ((lot.id === 'familymart' || lot.id === 'seven') && z >= lot.bounds.minZ - 2 && z <= lot.bounds.maxZ + 2) {
+          minWalkX = Math.min(minWalkX, lot.bounds.minX - 1);
+          maxWalkX = Math.max(maxWalkX, lot.bounds.maxX + 1);
+        }
+      }
+      let cx = THREE.MathUtils.clamp(x, minWalkX, maxWalkX);
       const cz = THREE.MathUtils.clamp(z, HIGHWAY_END_Z + 4, -4);
       // 便利商店牆面碰撞：只能從自動門進出，不要穿玻璃／後牆。
       for (const store of HIGHWAY_STORES) {
