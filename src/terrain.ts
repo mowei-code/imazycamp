@@ -20,10 +20,10 @@ export function getShoreZ(x: number): number {
 
 // --- Mountain campsite (second scene, same art style: grass / pine / rock / dirt road) ---
 export const MOUNTAIN_CAMP = { x: -50, z: -68 }; // 螺旋內側陸地營地（離大馬路出口，泥土路進場）
-export const MOUNTAIN_OVERLOOK = { x: -37.2, z: -61.6 }; // 擴大後營地東南觀景角，不壓車道
-export const MOUNTAIN_PARK = { x: -46, z: -72.5 }; // 營地內平地停車區（平台縮減後仍在平地內）
+export const MOUNTAIN_OVERLOOK = { x: -55, z: -52.5 }; // 擴大後南側木棧觀景台，遠離車輛通道
+export const MOUNTAIN_PARK = { x: -50, z: -74.5 }; // 營地內單格：入口西側獨立停車灣，不佔智慧場通道
 /** 環山公路出口 → 山頂營地的泥土路（像金色沙灘進場，營地離大馬路安靜安全）。 */
-export const MOUNTAIN_DIRT_ROAD: [number, number][] = [[-42, -80], [-43.5, -77.5], [-45, -75], [-46, -72.5]];
+export const MOUNTAIN_DIRT_ROAD: [number, number][] = [[-42, -80], [-43.2, -77.6], [-44.6, -75.4], [-47.2, -74.6], [-50, -74.5]];
 export const MOUNTAIN_VIEWPOINT_PARK = { x: -21.6, z: -54.8 }; // 螺旋外側觀景停靠
 /** 環山盤旋公路（2026-12-14 Mo：整條重新做，盤旋繞圈下降）。
  *  中心線是一條連續螺旋：海岸路口引道 → 繞山體 1.5 圈（半徑
@@ -73,14 +73,36 @@ export const MOUNTAIN_SHOULDER_HALF = 4.15; // 含路肩的鋪面半寬
 export const MOUNTAIN_LANE_CENTER_OFFSET = MOUNTAIN_LANE_WIDTH / 2; // 靠右車道中心
 export const MOUNTAIN_GUARDRAIL_OFFSET = 4.85;
 export const MOUNTAIN_CAMP_HEIGHT = 26;
-/** 山頂營地擴大後範圍（2026-12-14 Mo：腹地太小）：向東擴到 x=-34，
- *  西/南緣維持退到雙線道外不壓路。地面、壓平、表面判定共用。 */
-export const MOUNTAIN_CAMP_BOUNDS = { minX: -60, maxX: -33.2, minZ: -77, maxZ: -60 };
-/** 營地東側五格停車場：格心 x=-37.0，車長方向東西向，西側留通道。
- *  2026-12-15 Mo：車格再放大一點——格寬 2.5→2.9m、格深 5.6→6.4m。 */
+/**
+ * 山頂營地完整土木重整（2026-12-20 Mo）：舊平台只有約 456㎡，
+ * 東／南擋土裙邊又壓到下層環山公路。改成 38×30m 圓角架橋平台
+ * （扣除圓角約 1,109㎡，為舊範圍 2.43 倍）：平台由邊梁、橫梁與
+ * 退離車道的橋墩支撐跨過下層道路，地形本身不再堆成高牆堵路。
+ * 車輛區在東側、草地營位在西側、南側觀景棧道、北側入口與設施，
+ * 動線分區不再全部擠在停車格旁。
+ */
+export const MOUNTAIN_CAMP_BOUNDS = { minX: -64, maxX: -26, minZ: -79, maxZ: -49 };
+export const MOUNTAIN_DECK_RADIUS = 6;
+export const MOUNTAIN_DECK_AREA =
+  (MOUNTAIN_CAMP_BOUNDS.maxX - MOUNTAIN_CAMP_BOUNDS.minX) *
+    (MOUNTAIN_CAMP_BOUNDS.maxZ - MOUNTAIN_CAMP_BOUNDS.minZ) -
+  (4 - Math.PI) * MOUNTAIN_DECK_RADIUS * MOUNTAIN_DECK_RADIUS;
+/** 原有山體核心（只供地形貼圖／土方收坡；擴大區是架橋面，不是填土牆）。 */
+export const MOUNTAIN_CAMP_CORE_BOUNDS = { minX: -60, maxX: -33.2, minZ: -77, maxZ: -60 };
+/** 平台平面判定（圓角矩形）：下層道路與上層營地在平面上重疊，
+ *  高度必須依目前所在層判定，不能只用單值地形高度。 */
+export function isSummitDeck(x: number, z: number): boolean {
+  const b = MOUNTAIN_CAMP_BOUNDS;
+  const cx = Math.max(b.minX + MOUNTAIN_DECK_RADIUS, Math.min(x, b.maxX - MOUNTAIN_DECK_RADIUS));
+  const cz = Math.max(b.minZ + MOUNTAIN_DECK_RADIUS, Math.min(z, b.maxZ - MOUNTAIN_DECK_RADIUS));
+  return Math.hypot(x - cx, z - cz) <= MOUNTAIN_DECK_RADIUS &&
+    x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+/** 營地東側五格停車場：格心 x=-36.5，車長方向東西向，西側留寬通道。
+ *  格寬 2.9m、格深 6.4m；格後保留充電座與行人淨空。 */
 export const MOUNTAIN_PARKING_STALLS: { x: number; z: number }[] = [
-  { x: -37.0, z: -71.0 }, { x: -37.0, z: -68.1 }, { x: -37.0, z: -65.2 },
-  { x: -37.0, z: -62.3 }, { x: -37.0, z: -59.4 },
+  { x: -36.5, z: -71.0 }, { x: -36.5, z: -68.1 }, { x: -36.5, z: -65.2 },
+  { x: -36.5, z: -62.3 }, { x: -36.5, z: -59.4 },
 ];
 
 // --- New scenery (2026-12-11, drone views) — same art style: grass / pine / rock / water ---
@@ -554,7 +576,7 @@ function baseTerrainHeight(x: number, z: number): number {
   // 壓平越弱（2026-12-15 Mo：山頂入口前地面突出到公路上）——
   // 護欄外不再有 26m 高牆貼著車道，營地地面退回山坡。
   {
-    const cb4 = MOUNTAIN_CAMP_BOUNDS;
+    const cb4 = MOUNTAIN_CAMP_CORE_BOUNDS;
     const outX = Math.max(cb4.minX - x, 0, x - cb4.maxX);
     const outZ = Math.max(cb4.minZ - z, 0, z - cb4.maxZ);
     const outD = Math.hypot(outX, outZ);
@@ -565,6 +587,9 @@ function baseTerrainHeight(x: number, z: number): number {
       if (blend > 0) h = h * (1 - blend) + MOUNTAIN_CAMP_HEIGHT * blend;
     }
   }
+
+  // 山頂南端迴轉區已改為架橋平台面（mountain.ts 橋面＋橋墩），
+  // 不再把地形填高到 26m；下層環山公路保持完整淨空與路面高度。
 
   // Mountain lake basin (east foothills): carve a shallow bowl down to the lake bed
   const lakeD = Math.hypot(x - LAKE_CENTER.x, z - LAKE_CENTER.z);
@@ -589,16 +614,16 @@ function baseTerrainHeight(x: number, z: number): number {
     h += headBlend * 9.0 * roadGuard;
   }
 
-  // 黃金海岸收費充電停車場整地（2026-12-18 Mo：露營場附近整地
-  // 平坦開發，不塞不平處）：海岸路南側平坦沙地 x18..42、z7..25
-  // 壓平到 1.85m 與瀝青坪面同高，邊緣 4m 緩坡接回沙地，閘門
-  // 車道往北接海岸路不陡降，車輪與人腳都貼地。
+  // 黃金海岸智慧停車場前庭重整（2026-12-20 Mo）：閘門前整片
+  // 開拓 33.6×12.2m 迴轉空間，連同場內坪面 x13.2..46.8、
+  // z0.8..31 全面壓平到 1.85m，與海岸路及瀝青坪同高；不再
+  // 只留一條窄車道、旁邊是草坡與圍籬。邊緣 3m 緩坡接回沙地。
   {
-    const outX = Math.max(18 - x, 0, x - 42);
-    const outZ = Math.max(13 - z, 0, z - 31);
+    const outX = Math.max(13.2 - x, 0, x - 46.8);
+    const outZ = Math.max(0.8 - z, 0, z - 31);
     const outD = Math.hypot(outX, outZ);
-    if (outD < 4) {
-      const blend = 1 - THREE.MathUtils.smoothstep(outD, 0, 4);
+    if (outD < 3) {
+      const blend = 1 - THREE.MathUtils.smoothstep(outD, 0, 3);
       h = h * (1 - blend) + 1.85 * blend;
     }
   }
@@ -624,6 +649,31 @@ export function getTerrainHeight(x: number, z: number): number {
   return baseTerrainHeight(x, z);
 }
 
+/**
+ * 分層表面高度：山頂架橋平台與下層環山公路平面重疊。
+ * 目前高度在上層（>23.5m）且位於平台內時回傳橋面 26m；
+ * 在下層道路時回傳道路地形，車輛不會被平台抬起或掉落。
+ * 無目前高度時（傳送／出生）只在遠離下層中心線的平台核心
+ * 視為上層，避免把下層車輛誤放到營地。
+ */
+export function getSurfaceHeight(x: number, z: number, currentY?: number): number {
+  if (isSummitDeck(x, z)) {
+    const prog = getMountainRoadProgress(x, z);
+    // 下層環山公路在接近山頂時高度已達 24–25m，只用「>23.5m」
+    // 會把下層車輛誤抬上橋面。位於公路走廊、尚未到入口最後
+    // 10m、且目前高度仍低於橋面時，一律留在下層道路；已在
+    // 橋面（26m）的車輛／行人跨過下層中心線投影仍留在上層。
+    const onLowerRoad = prog.dist < 4.6 && prog.arc < MOUNTAIN_ROAD_LENGTH - 10;
+    if (currentY !== undefined) {
+      if (onLowerRoad && currentY < MOUNTAIN_CAMP_HEIGHT - 0.55) return getTerrainHeight(x, z);
+      if (currentY > 23.5) return MOUNTAIN_CAMP_HEIGHT;
+    } else if (!onLowerRoad && prog.dist > 6.2) {
+      return MOUNTAIN_CAMP_HEIGHT;
+    }
+  }
+  return getTerrainHeight(x, z);
+}
+
 export function getTerrainNormal(x: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
   const eps = 0.4;
   const hL = getTerrainHeight(x - eps, z);
@@ -644,10 +694,11 @@ export function getSurfaceType(x: number, z: number): SurfaceType {
   if (roadDist < MOUNTAIN_SHOULDER_HALF) return 'road';
 
   // 黃金海岸收費停車場瀝青坪面
-  if (x >= 18 && x <= 42 && z >= 7 && z <= 25) return 'road';
+  if (x >= 13.2 && x <= 46.8 && z >= 0.8 && z <= 31) return 'road'; // 場內＋閘門前迴轉前庭
   // Summit camp clearing is packed dirt, same as the coastal road surface
   const cb = MOUNTAIN_CAMP_BOUNDS;
   if (x >= cb.minX && x <= cb.maxX && z >= cb.minZ && z <= cb.maxZ) return 'road';
+  if (isSummitDeck(x, z)) return 'road'; // 山頂架橋平台（上層）
 
   const shoreDist = getShoreZ(x) - z;
   if (shoreDist < 20.5) return 'sand';
@@ -717,7 +768,7 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
     const coastalDist = Math.abs(z - getRoadCenterZ(x));
     const connectorDist = getConnectorProgress(x, z).dist;
     const mountainDist = getMountainRoadDistance(x, z);
-    const cb3 = MOUNTAIN_CAMP_BOUNDS;
+    const cb3 = MOUNTAIN_CAMP_CORE_BOUNDS;
     const campDist = Math.hypot(Math.max(cb3.minX - x, 0, x - cb3.maxX), Math.max(cb3.minZ - z, 0, z - cb3.maxZ));
 
     // Smooth sand -> grass transition around shoreDist 17..24

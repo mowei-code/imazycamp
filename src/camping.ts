@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BikeState, CampItemType, GearType, Obstacle, TentStyle } from './types';
 import type { FirewoodPickup, LoadedModels } from './world';
-import { getShoreZ, getTerrainHeight, getTerrainNormal, WORLD_HALF } from './terrain';
+import { getShoreZ, getSurfaceHeight, getTerrainNormal, WORLD_HALF } from './terrain';
 import { TentInterior, tentDoorLocalZSign } from './tent';
 import { isBlocked, moveWithCollision, resolveObstacles, vanObstacle, PERSON_RADIUS } from './collision';
 
@@ -234,11 +234,11 @@ export class CampingController {
     let prevT = 0;
     let prevX = aimOrigin.x;
     let prevZ = aimOrigin.z;
-    let prevGap = aimOrigin.y - getTerrainHeight(prevX, prevZ);
+    let prevGap = aimOrigin.y - getSurfaceHeight(prevX, prevZ, aimOrigin.y);
     for (let t = step; t <= maxT; t += step) {
       const x = aimOrigin.x + aimDir.x * t;
       const z = aimOrigin.z + aimDir.z * t;
-      const gap = aimOrigin.y + aimDir.y * t - getTerrainHeight(x, z);
+      const gap = aimOrigin.y + aimDir.y * t - getSurfaceHeight(x, z, aimOrigin.y);
       if (gap <= 0) {
         // 線性內插出射線穿過地面的點
         const f = prevGap / Math.max(prevGap - gap, 1e-6);
@@ -584,7 +584,7 @@ export class CampingController {
   public spawnAt(pos: THREE.Vector3, yaw: number): void {
     this.x = pos.x;
     this.z = pos.z;
-    this.y = getTerrainHeight(this.x, this.z);
+    this.y = getSurfaceHeight(this.x, this.z, pos.y > 0 ? pos.y : undefined);
     this.yaw = yaw;
     this.pitch = -0.04;
     this.seatedChair = null;
@@ -704,15 +704,15 @@ export class CampingController {
     ];
     // 傳送／下車落點若落在障礙內（桌邊、牆角），一移動先推出來，
     // 不讓人物卡在物體裡（坐沙發／坐椅子不移動，不受影響）
-    if (this.isMoving && isBlocked(this.x, this.z, playerRadius, allObs)) {
-      const out = resolveObstacles(this.x, this.z, playerRadius, allObs);
+    if (this.isMoving && isBlocked(this.x, this.z, playerRadius, allObs, getSurfaceHeight(this.x, this.z, this.y))) {
+      const out = resolveObstacles(this.x, this.z, playerRadius, allObs, getSurfaceHeight(this.x, this.z, this.y));
       nextX += out.x - this.x;
       nextZ += out.z - this.z;
       this.x = out.x;
       this.z = out.z;
     }
     // 子步進移動：跑步一幀位移大也不穿薄牆／桌邊
-    const res = moveWithCollision(this.x, this.z, nextX - this.x, nextZ - this.z, playerRadius, allObs);
+    const res = moveWithCollision(this.x, this.z, nextX - this.x, nextZ - this.z, playerRadius, allObs, getSurfaceHeight(this.x, this.z, this.y));
     nextX = res.x;
     nextZ = res.z;
     if (this.x > 150) {
@@ -725,7 +725,7 @@ export class CampingController {
 
     this.x = nextX;
     this.z = nextZ;
-    this.y = getTerrainHeight(this.x, this.z);
+    this.y = getSurfaceHeight(this.x, this.z, this.y);
 
     if (this.isMoving) {
       this.bobPhase += dt * (input.sprint ? 11.5 : 8.0);
@@ -821,7 +821,7 @@ export class CampingController {
       const [lx, lz, cyaw] = chairOffsets[i];
       const wx = item.x + lx * cos + lz * sin;
       const wz = item.z - lx * sin + lz * cos;
-      const wy = getTerrainHeight(wx, wz);
+      const wy = getSurfaceHeight(wx, wz, item.y);
       const ch = item.linkedChairs[i];
       ch.x = wx;
       ch.y = wy;
@@ -1179,7 +1179,7 @@ export class CampingController {
       const pt = this.resolvePlacementPoint(metrics.placeDist, aimRay);
       const px = pt.x;
       const pz = pt.z;
-      const py = getTerrainHeight(px, pz);
+      const py = getSurfaceHeight(px, pz, this.y);
 
       this.checkPlacementValid(px, pz, metrics, true, vanPos);
       this.previewPos.set(px, py, pz);
@@ -1202,7 +1202,7 @@ export class CampingController {
     const pt = this.resolvePlacementPoint(metrics.placeDist, aimRay);
     const px = pt.x;
     const pz = pt.z;
-    const py = getTerrainHeight(px, pz);
+    const py = getSurfaceHeight(px, pz, this.y);
 
     const hasWood = selectedGear !== 'campfire' || firewoodCount >= 3;
     this.checkPlacementValid(px, pz, metrics, hasWood, vanPos);

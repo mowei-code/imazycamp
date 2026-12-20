@@ -3748,6 +3748,31 @@
     body.hud-hide-all #prompt-banner, body.hud-hide-all #toast-msg { display: block !important; }
     body.hud-hide-all #journey-checklist, body.hud-hide-all #journey-checklist-reopen, body.hud-hide-all #journey-reselect-btn { display: none !important; }
     body.hud-hide-all #prompt-banner.hud-hidden { display: none !important; }
+
+    /* --- 上方橫式信息欄（2026-12-19 Mo）：放回畫面上方一條，
+       不再收進右側資訊彈窗；薄、半透明、靠左，右邊留給圓形目錄，
+       情境鍵與提示欄依序排在它下方，互不重疊、不擋中央畫面。 --- */
+    #camp-info-ticker {
+      position: fixed; left: 10px; top: 8px; z-index: 27;
+      width: min(720px, calc(100vw - 92px)); min-height: 34px; margin: 0;
+      padding: 4px 14px; box-sizing: border-box;
+      background: rgba(28, 20, 14, 0.48); font-size: 12.5px;
+    }
+    .hud-top { top: 50px; }
+    #prompt-banner { top: 96px; }
+    #toast-msg { top: 150px; }
+    body.journey-living-clean #prompt-banner { top: 96px; }
+    body.journey-living-clean #toast-msg { top: 150px; }
+    body.journey-living-clean #camp-info-ticker { display: flex !important; }
+    body.hud-hide-all #camp-info-ticker { display: none !important; }
+    @media (max-width: 680px) {
+      #camp-info-ticker { left: 8px; top: 6px; width: calc(100vw - 76px); min-height: 32px; padding: 3px 10px; font-size: 11.5px; }
+      .hud-top { top: 46px; }
+      #prompt-banner { top: 92px; max-width: calc(100vw - 24px); }
+      #toast-msg { top: 146px; }
+      body.journey-living-clean #prompt-banner { top: 92px; }
+      body.journey-living-clean #toast-msg { top: 146px; }
+    }
   </style>
 </head>
 <body>
@@ -3796,6 +3821,11 @@
     <!-- 右邊居中白色圓圖示目錄（2026-12-17 Mo 截圖）：資訊／功能點按彈出再點收回，
          視角／說明／聲音／相簿／暫停／主選單／全屏／下選單都在右邊一串；
          情境鍵（自動停車／自動駕駛等即時操作）留在左上，不被提示欄蓋住。 -->
+    <div id="camp-info-ticker" class="camp-info-ticker" role="status" aria-label="目前露營訊息">
+      <span id="ticker-icon" class="ticker-icon" aria-hidden="true">☀</span>
+      <span id="ticker-time" class="ticker-time">17:10</span>
+      <div class="ticker-viewport"><div id="ticker-track" class="ticker-track"><span></span><span></span></div></div>
+    </div>
     <div class="hud-edge-controls" aria-label="選單開關">
       <button id="btn-info-toggle" class="hud-rail-btn" type="button" title="資訊：時間／天氣／地點／車況" aria-label="資訊開關" aria-expanded="false"><span class="hud-rail-icon" aria-hidden="true">ℹ</span><span class="hud-rail-label">資訊</span></button>
       <button id="btn-func-toggle" class="hud-rail-btn" type="button" title="功能：日夜／下雨／時段／天氣" aria-label="功能開關" aria-expanded="false"><span class="hud-rail-icon" aria-hidden="true">⚙</span><span class="hud-rail-label">功能</span></button>
@@ -3810,11 +3840,6 @@
     </div>
 
     <div id="hud-info-panel" class="hud-pop-panel hud-hidden" aria-label="資訊">
-<div id="camp-info-ticker" class="camp-info-ticker" role="status" aria-label="目前露營訊息">
-      <span id="ticker-icon" class="ticker-icon" aria-hidden="true">☀</span>
-      <span id="ticker-time" class="ticker-time">17:10</span>
-      <div class="ticker-viewport"><div id="ticker-track" class="ticker-track"><span></span><span></span></div></div>
-    </div>
 <div id="hud-info-rail" class="hud-rail">
         <div class="rail-viewport"><div id="hud-info-track" class="rail-track hud-panel hud-left">
         <div class="status-row">

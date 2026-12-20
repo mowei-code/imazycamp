@@ -37,6 +37,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 export class CampAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private effectGain: GainNode | null = null; // 門鈴等事件音效，不受背景環境聲開關吞掉
   private compressor: DynamicsCompressorNode | null = null;
   private bgmHowl: Howl | null = null;
   private oceanHowl: Howl | null = null;
@@ -122,6 +123,7 @@ export class CampAudio {
   private crackleTimer = 0;
   private footstepCount = 0;
   private bikeBellCount = 0;
+  private welcomeChimeCount = 0;
   private lastChordIdx = 0;
 
   // Cached telemetry for debug / verification
@@ -172,6 +174,11 @@ export class CampAudio {
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : 0.85;
+      // 事件音效獨立通道：背景關只關風浪雨引擎，不可連商店歡迎
+      // 門鈴一起關掉（2026-12-19 Mo 截圖背景關、歡迎聲不見）。
+      this.effectGain = this.ctx.createGain();
+      this.effectGain.gain.value = 0.9;
+      this.effectGain.connect(this.ctx.destination);
 
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
@@ -808,6 +815,7 @@ export class CampAudio {
       campfireGuitarGain: Number(this.campGuitarLevel.toFixed(3)),
       footstepCount: this.footstepCount,
       bikeBellCount: this.bikeBellCount,
+      welcomeChimeCount: this.welcomeChimeCount,
       engineGain: this.engineGain ? Number(this.engineGain.gain.value.toFixed(4)) : 0,
     };
   }
@@ -1455,8 +1463,11 @@ export class CampAudio {
 
   /** 商店門口歡迎門鈴：叮咚兩聲（2026-12-15 Mo：靠近門口「歡迎光臨」）。 */
   public playWelcomeChime(): void {
-    const out = this.getOutputBus();
-    if (!this.ctx || !out || this.muted) return;
+    this.unlock();
+    const out = this.effectGain || this.ctx?.destination;
+    if (!this.ctx || !out) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    this.welcomeChimeCount++;
     const now = this.ctx.currentTime;
     [1318.5, 987.8].forEach((freq, i) => {
       if (!this.ctx) return;
@@ -1465,7 +1476,7 @@ export class CampAudio {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.22);
       gain.gain.setValueAtTime(0.0001, now + i * 0.22);
-      gain.gain.exponentialRampToValueAtTime(0.16, now + i * 0.22 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.24, now + i * 0.22 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0005, now + i * 0.22 + 0.55);
       osc.connect(gain);
       gain.connect(out);

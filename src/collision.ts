@@ -25,7 +25,8 @@ export function resolveObstacles(
   x: number,
   z: number,
   radius: number,
-  obstacles: Obstacle[]
+  obstacles: Obstacle[],
+  bodyY?: number
 ): ResolveResult {
   let hit = false;
   let label: string | null = null;
@@ -33,6 +34,8 @@ export function resolveObstacles(
   for (let pass = 0; pass < 4; pass++) { // 牆角/貨架夾縫多輪收斂，不殘留穿透
     for (let i = 0; i < obstacles.length; i++) {
       const o = obstacles[i];
+      if (bodyY !== undefined && o.minY !== undefined && o.maxY !== undefined &&
+        (bodyY > o.maxY + 0.25 || bodyY + 1.8 < o.minY)) continue;
       if (o.hw !== undefined && o.hl !== undefined) {
         // --- OBB：轉到障礙局部座標，找最近點 ---
         const yaw = o.yaw ?? 0;
@@ -108,8 +111,10 @@ export function vanObstacle(x: number, z: number, yaw: number): Obstacle {
  */
 
 /** 圓形身體在 (x,z) 是否與任一障礙重疊（穿透深度 > 0）。 */
-export function isBlocked(x: number, z: number, radius: number, obstacles: Obstacle[]): boolean {
+export function isBlocked(x: number, z: number, radius: number, obstacles: Obstacle[], bodyY?: number): boolean {
   for (const o of obstacles) {
+    if (bodyY !== undefined && o.minY !== undefined && o.maxY !== undefined &&
+      (bodyY > o.maxY + 0.25 || bodyY + 1.8 < o.minY)) continue;
     if (o.hw !== undefined && o.hl !== undefined) {
       const yaw = o.yaw ?? 0;
       const cos = Math.cos(yaw);
@@ -144,7 +149,8 @@ export function moveWithCollision(
   dx: number,
   dz: number,
   radius: number,
-  obstacles: Obstacle[]
+  obstacles: Obstacle[],
+  bodyY?: number
 ): { x: number; z: number; moved: number; hit: boolean } {
   const dist = Math.hypot(dx, dz);
   // 沒移動就不推人：坐沙發／坐椅子本來就貼著家具，不能被彈出去
@@ -154,7 +160,7 @@ export function moveWithCollision(
   let cx = x;
   let cz = z;
   for (let i = 0; i < steps; i++) {
-    const res = resolveObstacles(cx + dx / steps, cz + dz / steps, radius, obstacles);
+    const res = resolveObstacles(cx + dx / steps, cz + dz / steps, radius, obstacles, bodyY);
     cx = res.x;
     cz = res.z;
     if (res.hit) hit = true;
@@ -172,19 +178,20 @@ export function findFreeSpot(
   z: number,
   radius: number,
   obstacles: Obstacle[],
-  maxR = 2.4
+  maxR = 2.4,
+  bodyY?: number
 ): { x: number; z: number } {
-  if (!isBlocked(x, z, radius, obstacles)) return { x, z };
+  if (!isBlocked(x, z, radius, obstacles, bodyY)) return { x, z };
   for (let r = 0.25; r <= maxR; r += 0.25) {
     const n = Math.max(8, Math.round(r * 16));
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2;
       const px = x + Math.cos(a) * r;
       const pz = z + Math.sin(a) * r;
-      if (!isBlocked(px, pz, radius, obstacles)) return { x: px, z: pz };
+      if (!isBlocked(px, pz, radius, obstacles, bodyY)) return { x: px, z: pz };
     }
   }
-  const res = resolveObstacles(x, z, radius, obstacles);
+  const res = resolveObstacles(x, z, radius, obstacles, bodyY);
   return { x: res.x, z: res.z };
 }
 
@@ -195,13 +202,14 @@ export function segmentBlocked(
   x2: number,
   z2: number,
   radius: number,
-  obstacles: Obstacle[]
+  obstacles: Obstacle[],
+  bodyY?: number
 ): boolean {
   const dist = Math.hypot(x2 - x1, z2 - z1);
   const steps = Math.max(1, Math.ceil(dist / 0.3));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    if (isBlocked(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, radius, obstacles)) return true;
+    if (isBlocked(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, radius, obstacles, bodyY)) return true;
   }
   return false;
 }

@@ -34,6 +34,10 @@ export interface Obstacle {
   yaw?: number;
   /** 碰撞提示標籤（路燈桿／建築…）。 */
   label?: string;
+  /** 障礙物垂直範圍（下層山路護欄用）：身體高度不在範圍內不碰撞，
+   *  山頂平台車輛不會被下方螺旋車道護欄隔空擋住。 */
+  minY?: number;
+  maxY?: number;
 }
 
 export interface CozyTasks {
@@ -179,6 +183,7 @@ export interface AudioDebugInfo {
   campfireGuitarGain: number;
   footstepCount: number;
   bikeBellCount: number;
+  welcomeChimeCount: number;
   engineGain: number;
 }
 

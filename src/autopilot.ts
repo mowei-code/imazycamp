@@ -172,7 +172,10 @@ export function autopilotStep(
   // 只在已走進度附近找投影，進度由呼叫端單調保存。
   let coarse = projectOnRoute(route.points, arcs, van.x, van.z, stop ? stop.pointIndex : Infinity, progressArc - 1.0, progressArc + 8);
   if (!isFinite(coarse.dist) || coarse.dist > 18) {
-    coarse = projectOnRoute(route.points, arcs, van.x, van.z, stop ? stop.pointIndex : Infinity);
+    const global = projectOnRoute(route.points, arcs, van.x, van.z, stop ? stop.pointIndex : Infinity);
+    // 山頂架橋上下層平面重疊：全域最近點可能是上層通道，
+    // 跳過去會把下層車輛直引穿護欄。只接受進度附近的復原投影。
+    if (global.arc <= progressArc + 30 || !isFinite(coarse.dist)) coarse = global;
   }
   let segIdx = 0;
   const segArc = Math.max(coarse.arc, progressArc - 0.05);
@@ -195,7 +198,10 @@ export function autopilotStep(
   const stopArc = stop ? arcs[stop.pointIndex] : Infinity;
   const distToStop = stop ? Math.max(0, stopArc - proj.arc) : Infinity;
   // 停靠點與終點哪個先到就先為哪個煞車。
-  const brakeDist = Math.min(distToStop, remainingM, Math.max(0, haltArc - proj.arc));
+  const stopPtEarly = stop ? route.points[stop.pointIndex] : null;
+  const stopEuclidEarly = stopPtEarly ? Math.hypot(van.x - stopPtEarly.x, van.z - stopPtEarly.z) : Infinity;
+  const brakeDist = Math.min(distToStop, remainingM, Math.max(0, haltArc - proj.arc),
+    stop && stop.yaw === undefined ? stopEuclidEarly : Infinity);
 
   // --- 目標速度 ---
   // 彎道：看前方路線方向變化，轉得越急開越慢。商店進出停車區是
@@ -217,6 +223,10 @@ export function autopilotStep(
     Math.max(brakeSpeed, brakeDist > 5 ? 1.5 : brakeDist > 0.75 ? 0.55 : 0)
   );
   if (brakeDist <= 1.2) targetSpeed = 0;
+  // 繳費停靠低速接近：速度太快會衝過繳費點卡在閘門硬擋前
+  if (stop && stop.yaw === undefined && stopEuclidEarly < 7) {
+    targetSpeed = Math.min(targetSpeed, stopEuclidEarly < 3 ? 0.55 : 0.85);
+  }
   if (reversing && !stop && remainingM > 0.35 && brakeDist <= 1.2) targetSpeed = 0.45;
   // 換檔點要真的開到點上停穩（蠕行到 0.25m 內），否則停在點前永遠不換檔。
   if (haltArc !== Infinity && brakeDist > 0.05 && brakeDist <= 1.2) targetSpeed = 0.5;
@@ -234,7 +244,7 @@ export function autopilotStep(
   const stopPt = stop ? route.points[stop.pointIndex] : null;
   const stopEuclid = stopPt ? Math.hypot(van.x - stopPt.x, van.z - stopPt.z) : Infinity;
   const stopYawErr = stop?.yaw !== undefined ? Math.abs(wrapAngle(stop.yaw - van.yaw)) : 0;
-  if (stop && distToStop < 2 && stopEuclid > 1.6 && haltArc === Infinity) targetSpeed = Math.max(targetSpeed, 0.65);
+  if (stop && distToStop > 0.12 && distToStop < 2 && stopEuclid > 2.4 && haltArc === Infinity) targetSpeed = Math.max(targetSpeed, 0.65);
 
   // --- 轉向：純追蹤前方瞄準點 ---
   // 瞄準距短且隨彎折／橫向誤差再縮短：瞄太遠會切西瓜提早斜切
@@ -260,7 +270,7 @@ export function autopilotStep(
     const fwdX = -Math.sin(stop.yaw), fwdZ = -Math.cos(stop.yaw);
     const rightX = -fwdZ, rightZ = fwdX; // 車頭朝向的右側
     const latErr = (stopPt.x - van.x) * rightX + (stopPt.z - van.z) * rightZ;
-    desiredYaw = wrapAngle(stop.yaw + (reversing ? 1 : -1) * clamp(latErr * 0.18, -0.18, 0.18));
+    desiredYaw = wrapAngle(stop.yaw + (reversing ? 1 : -1) * clamp(latErr * 0.1, -0.12, 0.12));
   }
   const yawErr = wrapAngle(desiredYaw - van.yaw);
   const steer = clamp((reversing ? -1 : 1) * yawErr * (reversing ? 4.2 : 2.1), -1, 1);
@@ -280,7 +290,9 @@ export function autopilotStep(
     // 只在車頭朝向格子時蠕行對正；已越過格子就停住等到站判定，
     // 不越開越遠（2026-12-15 觀景格實測蠕行衝出平台）。
     const toStopDot = (-Math.sin(van.yaw) * (stopPt.x - van.x) - Math.cos(van.yaw) * (stopPt.z - van.z)) / stopEuclid;
-    if (toStopDot > 0.25) targetSpeed = 0.4;
+    // 門檻不可太高：已越過停靠弧長但橫向偏 1.5m 時 dot≈0.24，
+    // 舊門檻讓車停在格北側永遠不修正（山頂單格實測）。
+    if (toStopDot > 0.05) targetSpeed = 0.4;
   }
   // --- 油門／煞車：追目標速度（倒車段目標速度為負） ---
   const signedTarget = reversing ? -targetSpeed : targetSpeed;
@@ -300,9 +312,9 @@ export function autopilotStep(
   // （距格定位點 <0.55m）且車身幾乎完全垂直（yaw 誤差 <4°）
   // 才算停好；斜停不宣告，繼續低速修正。
   const arrivedStop =
-    stop && distToStop < 0.9 && Math.abs(van.speed) < (reversing ? 0.35 : 0.6) &&
+    stop && (distToStop < 0.9 || (stop.yaw === undefined && distToStop < 4.5)) && Math.abs(van.speed) < (reversing ? 0.35 : stop.yaw === undefined ? 1.2 : 0.6) &&
     stopYawErr < (reversing ? 0.1 : 0.32) &&
-    (stopEuclid < (reversing ? 0.32 : 0.45) || (distToStop < 0.12 && stopEuclid < (reversing ? 0.55 : 0.95))) // 前進停入 0.45m 內已置中；0.32 門檻會卡在格內蠕行永遠不宣告（觀景格實測停在 0.35m）
+    (stopEuclid < (reversing ? 0.32 : 0.45) || ((stop.yaw === undefined ? distToStop < 4.5 : distToStop < 0.12) && stopEuclid < (stop.yaw === undefined ? 3.6 : reversing ? 0.55 : 0.95))) // 前進停入 0.45m 內已置中；0.32 門檻會卡在格內蠕行永遠不宣告（觀景格實測停在 0.35m）
       ? stop
       : null;
   const endPoint = route.points[route.points.length - 1];

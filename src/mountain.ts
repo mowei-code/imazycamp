@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Obstacle, WeatherType } from './types';
 import { attachParkedCar } from './parkedCars';
-import { getTerrainHeight, MOUNTAIN_CAMP, MOUNTAIN_CAMP_HEIGHT, MOUNTAIN_DIRT_ROAD, MOUNTAIN_OVERLOOK, MOUNTAIN_PARKING_STALLS, MOUNTAIN_ROAD_LENGTH } from './terrain';
+import { getMountainRoadDistance, getTerrainHeight, MOUNTAIN_CAMP, MOUNTAIN_CAMP_BOUNDS, MOUNTAIN_CAMP_HEIGHT, MOUNTAIN_DECK_RADIUS, MOUNTAIN_DIRT_ROAD, MOUNTAIN_OVERLOOK, MOUNTAIN_PARK, MOUNTAIN_PARKING_STALLS, MOUNTAIN_ROAD_LENGTH } from './terrain';
 
 // ---------------------------------------------------------------------------
 // Mountain campsite (second scene) — same art style as the beach scene:
@@ -11,9 +11,9 @@ import { getTerrainHeight, MOUNTAIN_CAMP, MOUNTAIN_CAMP_HEIGHT, MOUNTAIN_DIRT_RO
 
 export const MOUNTAIN_SIGN_BEACH = { x: -71.4, z: -12 }; // 環山公路入口大路標位置（phase2 建模，退到護欄外 5m 不擋路）
 export const MOUNTAIN_SIGN = { x: -35.2, z: -79.2 }; // 營地入口歡迎牌（退到泥土路東側，不擋出口視線）
-export const MOUNTAIN_WASHROOM = { x: -54, z: -62 }; // 營地北側
-export const MOUNTAIN_WATER_TAP = { x: -50, z: -60.5 };
-export const MOUNTAIN_POWER_POST = { x: -47, z: -61 };
+export const MOUNTAIN_WASHROOM = { x: -58, z: -74.5 }; // 擴大後西北設施區
+export const MOUNTAIN_WATER_TAP = { x: -54.5, z: -76.5 }; // 退離單格停車灣掃掠範圍
+export const MOUNTAIN_POWER_POST = { x: -51.8, z: -77.8 }; // 北側設施帶，不擋單格進出
 
 export type MountainTargetKind =
   | 'sign_beach'
@@ -162,37 +162,37 @@ export class MountainSystem {
     // 山路護欄已由 phase2.ts 的雙線道金屬護欄取代（2026-12-14）。
 
     // --- Overlook deck（擴大後營地東南觀景角，面朝海邊沙灘）---
-    const deckY = getTerrainHeight(MOUNTAIN_OVERLOOK.x, MOUNTAIN_OVERLOOK.z);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.35, 3.0), std(WOOD, 0.9));
-    deck.position.set(MOUNTAIN_OVERLOOK.x, deckY + 0.1, MOUNTAIN_OVERLOOK.z);
+    const deckY = MOUNTAIN_CAMP_HEIGHT; // 南側架橋觀景棧道面
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.35, 4.6), std(WOOD, 0.9));
+    deck.position.set(MOUNTAIN_OVERLOOK.x, deckY + 0.08, MOUNTAIN_OVERLOOK.z);
     deck.castShadow = true;
     deck.receiveShadow = true;
     g.add(deck);
     const railMat = std(WOOD_DARK, 0.9);
     // 南側＋東側欄杆（看海方向，擋住不掉下去）
     for (const ry of [1.15, 0.65]) {
-      const railS = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.09, 0.09), railMat);
-      railS.position.set(MOUNTAIN_OVERLOOK.x, deckY + ry, MOUNTAIN_OVERLOOK.z + 1.4);
+      const railS = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.09, 0.09), railMat);
+      railS.position.set(MOUNTAIN_OVERLOOK.x, deckY + ry, MOUNTAIN_OVERLOOK.z + 2.2);
       g.add(railS);
-      const railE = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 3.0), railMat);
-      railE.position.set(MOUNTAIN_OVERLOOK.x + 3.1, deckY + ry, MOUNTAIN_OVERLOOK.z);
+      const railE = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 4.6), railMat);
+      railE.position.set(MOUNTAIN_OVERLOOK.x + 6.65, deckY + ry, MOUNTAIN_OVERLOOK.z);
       g.add(railE);
     }
-    for (let i = -3; i <= 3; i += 1.5) {
+    for (let i = -6.5; i <= 6.5; i += 1.85) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 8), railMat);
-      post.position.set(MOUNTAIN_OVERLOOK.x + i, deckY + 0.8, MOUNTAIN_OVERLOOK.z + 1.4);
+      post.position.set(MOUNTAIN_OVERLOOK.x + i, deckY + 0.8, MOUNTAIN_OVERLOOK.z + 2.2);
       g.add(post);
     }
-    for (const pz of [-1.4, 0, 1.4]) {
+    for (const pz of [-2.2, 0, 2.2]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 8), railMat);
-      post.position.set(MOUNTAIN_OVERLOOK.x + 3.1, deckY + 0.8, MOUNTAIN_OVERLOOK.z + pz);
+      post.position.set(MOUNTAIN_OVERLOOK.x + 6.65, deckY + 0.8, MOUNTAIN_OVERLOOK.z + pz);
       g.add(post);
     }
     // 觀景台不另立牌（Mo：沿路亂七八糟的東西拿走，只留必要路標）
 
     // --- Washroom block (sage walls + cream trim + wood door, same palette as the van) ---
     const w = MOUNTAIN_WASHROOM;
-    const wy = getTerrainHeight(w.x, w.z);
+    const wy = MOUNTAIN_CAMP_HEIGHT;
     const wash = new THREE.Group();
     const walls = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.6, 2.6), std(CREAM, 0.9));
     walls.position.y = 1.3;
@@ -232,9 +232,9 @@ export class MountainSystem {
 
     // --- Water tap (wooden post + metal tap + stone basin, stream animates on refill) ---
     const t = MOUNTAIN_WATER_TAP;
-    const ty = getTerrainHeight(t.x, t.z);
+    const ty = MOUNTAIN_CAMP_HEIGHT;
     const tapPost = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.5, 0.28), std(WOOD_DARK, 0.9));
-    add(tapPost, t.x, t.z, 0.75);
+    tapPost.position.set(t.x, ty + 0.75, t.z); tapPost.castShadow = true; g.add(tapPost);
     const tapArm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 8), std(METAL, 0.3, 0.8));
     tapArm.rotation.z = Math.PI / 2;
     tapArm.position.set(t.x + 0.22, ty + 1.42, t.z);
@@ -246,7 +246,7 @@ export class MountainSystem {
       new THREE.CylinderGeometry(0.55, 0.42, 0.4, 12),
       std('#8a8f96', 0.95)
     );
-    add(basin, t.x + 0.44, t.z, 0.2);
+    basin.position.set(t.x + 0.44, ty + 0.2, t.z); basin.castShadow = true; g.add(basin);
     const waterMat = new THREE.MeshStandardMaterial({
       color: '#7ec8e8',
       roughness: 0.15,
@@ -261,9 +261,9 @@ export class MountainSystem {
 
     // --- Power post (dark housing + canvas panel + charge LED, same style as cabin panels) ---
     const p = MOUNTAIN_POWER_POST;
-    const py = getTerrainHeight(p.x, p.z);
+    const py = MOUNTAIN_CAMP_HEIGHT;
     const pPost = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.7, 0.3), std(WOOD_DARK, 0.9));
-    add(pPost, p.x, p.z, 0.85);
+    pPost.position.set(p.x, py + 0.85, p.z); pPost.castShadow = true; g.add(pPost);
     const pBox = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.22), std('#1b2026', 0.45, 0.5));
     pBox.position.set(p.x, py + 1.35, p.z);
     pBox.rotation.y = Math.PI * 0.1;
@@ -287,11 +287,18 @@ export class MountainSystem {
     g.add(led);
 
 
-    // --- 山頂森林農場陸地營地（2026-12-14 Mo）：拿掉黑色圓形停車
-    // 平台，螺旋內側陸地開發平坦寬敞營地：碎石營地地面＋草地
-    // 帳篷區＋泥土路進場＋邊界木護欄，車輪不陷、置放空間足夠。
+    // --- 山頂森林農場完整重整（2026-12-20 Mo）---
+    // 38×30m 圓角架橋平台（約 1,109㎡，舊平台 2.43 倍）：
+    // 東側車輛／充電停車、西側草地帳篷與營火、西北盥洗設施、
+    // 北側正式入口、南側觀景棧道。橋面由邊梁、橫梁與退離下層
+    // 車道的橋墩支撐；不再用填土高牆壓住環山公路。
     {
       const cy = MOUNTAIN_CAMP_HEIGHT;
+      const b = MOUNTAIN_CAMP_BOUNDS;
+      const deckCx = (b.minX + b.maxX) / 2;
+      const deckCz = (b.minZ + b.maxZ) / 2;
+      const deckW = b.maxX - b.minX;
+      const deckD = b.maxZ - b.minZ;
       const roundedRect = (w: number, d: number, r: number) => {
         const sh = new THREE.Shape();
         const x = -w / 2, y = -d / 2;
@@ -302,44 +309,73 @@ export class MountainSystem {
         sh.lineTo(x, y + r); sh.quadraticCurveTo(x, y, x + r, y);
         return sh;
       };
-      // 營地地面（淺色碎石）：東/南緣退開下層公路不突出（Mo 截圖），
-      // 裙邊加深接地成擋土坡面，不再是懸空突出的平板。
-      const groundGeo = new THREE.ExtrudeGeometry(roundedRect(26, 16.5, 3.5), { depth: 7, bevelEnabled: false });
-      groundGeo.rotateX(Math.PI / 2);
-      const ground = new THREE.Mesh(groundGeo, std('#b8a888', 0.98));
-      ground.position.set(-47, cy + 0.03, -68.8);
-      ground.receiveShadow = true;
-      g.add(ground);
-      // 草地帳篷區（西側）
-      const lawnGeo = new THREE.ShapeGeometry(roundedRect(11, 13, 3));
-      lawnGeo.rotateX(-Math.PI / 2);
-      const lawn = new THREE.Mesh(lawnGeo, std('#6f9e57', 0.95));
-      lawn.position.set(-54, cy + 0.06, -68);
-      lawn.receiveShadow = true;
-      g.add(lawn);
-      // 營火石圈（草地旁，置放營火的自然中心）
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * Math.PI * 2;
-        const stone = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), std('#8a8f96', 0.95));
-        stone.position.set(-50 + Math.cos(a) * 1.05, cy + 0.14, -70 + Math.sin(a) * 1.05);
-        stone.scale.y = 0.65;
-        stone.castShadow = true;
-        g.add(stone);
+      const flatSlab = (w: number, d: number, r: number, x: number, z: number, y: number, color: string, depth = 0.08) => {
+        const geo = new THREE.ExtrudeGeometry(roundedRect(w, d, r), { depth, bevelEnabled: false });
+        geo.rotateX(Math.PI / 2);
+        const mesh = new THREE.Mesh(geo, std(color, 0.97));
+        mesh.position.set(x, y, z);
+        mesh.receiveShadow = true;
+        g.add(mesh);
+        return mesh;
+      };
+      const slabBox = (w: number, h: number, d: number, x: number, y: number, z: number, color: string, ry = 0) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), std(color, 0.92));
+        mesh.position.set(x, y, z);
+        mesh.rotation.y = ry;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        g.add(mesh);
+        return mesh;
+      };
+
+      // 橋面主體與深色邊梁：頂面 26.03m，車輪／人腳由分層高度貼合。
+      flatSlab(deckW, deckD, MOUNTAIN_DECK_RADIUS, deckCx, deckCz, cy + 0.03, '#b8a888', 0.58);
+      flatSlab(deckW - 0.7, deckD - 0.7, MOUNTAIN_DECK_RADIUS - 0.3, deckCx, deckCz, cy - 0.52, '#5d5142', 0.42);
+      // 橋下橫梁（淨空高於下層車輛）與橋墩：墩位逐一避開下層
+      // 車道中心 5.8m 以上，不把柱子種進馬路。
+      for (const bz of [-76, -68, -60, -52]) slabBox(deckW - 2.2, 0.55, 0.55, deckCx, cy - 1.05, bz, '#6b5a43');
+      for (const bx of [-61, -53, -38, -29]) slabBox(0.55, 0.55, deckD - 2.2, bx, cy - 1.38, deckCz, '#77644a');
+      for (const px of [-61, -53, -45, -38, -29]) {
+        for (const pz of [-76, -68, -60, -52]) {
+          if (getMountainRoadDistance(px, pz) < 5.8) continue;
+          const groundY = Math.min(getTerrainHeight(px, pz), cy - 2.2);
+          const hgt = (cy - 1.25) - groundY;
+          if (hgt < 1.2) continue;
+          const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, hgt, 12), std('#8d8a82', 0.95));
+          pier.position.set(px, groundY + hgt / 2, pz);
+          pier.castShadow = true;
+          pier.receiveShadow = true;
+          g.add(pier);
+          slabBox(1.35, 0.32, 1.35, px, cy - 1.18, pz, '#7c766c');
+          slabBox(1.5, 0.35, 1.5, px, groundY + 0.17, pz, '#7c766c');
+        }
       }
-      // 泥土路：環山公路出口 → 營地停車區（像金色沙灘進場）。
-      // 一體帶狀路面鋪平接口（Mo：公路接口亂、鋪平路面移除雜物），
-      // 不再用重疊方塊段拼湊，出口瀝青與泥土路同高銜接無落差。
+
+      // 分區地面：東側瀝青車輛區、西側草地、中央碎石步道、
+      // 南側木棧觀景區。車與人不再共用同一塊擁擠坪面。
+      slabBox(18.4, 0.09, 24.4, -36.7, cy + 0.055, -62.7, '#454b52');
+      flatSlab(15.5, 20.5, 3.2, -55.4, -63.5, cy + 0.075, '#6f9e57', 0.07);
+      slabBox(2.3, 0.08, 24.5, -47.2, cy + 0.065, -64, '#c9b995');
+      slabBox(16.5, 0.08, 2.2, -54.5, cy + 0.07, -64, '#c9b995');
+      slabBox(14.5, 0.1, 4.9, -55, cy + 0.06, -52.5, '#8a6544');
+      for (let x = -61.8; x <= -48.2; x += 1.15) slabBox(0.07, 0.025, 4.7, x, cy + 0.125, -52.5, '#6f4f33');
+      slabBox(6.8, 0.1, 4.6, -30.8, cy + 0.06, -52.7, '#8a6544'); // 東南行人露台
+      for (let x = -33.8; x <= -27.8; x += 1.15) slabBox(0.07, 0.025, 4.4, x, cy + 0.125, -52.7, '#6f4f33');
+
+      // 北側正式入口坡道／銜接坪：環山公路出口經泥土路平順上橋，
+      // 兩側低護欄與反光柱，入口不再被平台裙邊堵住。
+      slabBox(8.6, 0.18, 5.2, -43.4, cy - 0.02, -80.2, '#9a7d55');
       {
         const curve = new THREE.CatmullRomCurve3(
           MOUNTAIN_DIRT_ROAD.map(([x, z]) => new THREE.Vector3(x, 0, z))
         );
-        const pts = curve.getPoints(28);
+        const pts = curve.getPoints(32);
         const verts: number[] = [];
         const idx: number[] = [];
         pts.forEach((pt, i) => {
-          const tan = curve.getTangent(i / 28);
+          const tan = curve.getTangent(i / 32);
           const nx = -tan.z, nz = tan.x;
-          for (const e of [-2.3, 2.3]) verts.push(pt.x + nx * e, cy + 0.045, pt.z + nz * e);
+          for (const e of [-2.45, 2.45]) verts.push(pt.x + nx * e, cy + 0.09, pt.z + nz * e);
           if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         });
         const geo = new THREE.BufferGeometry();
@@ -349,118 +385,232 @@ export class MountainSystem {
         const dirt = new THREE.Mesh(geo, std('#9a7d55', 0.98));
         dirt.receiveShadow = true;
         g.add(dirt);
-        // 出口銜接坪：瀝青出口與泥土路之間一塊平整碎石坪，轉彎不跳土
-        const apron = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.9, 0.09, 28), std('#a08b66', 0.98));
-        apron.position.set(-42.4, cy + 0.01, -79.6);
-        apron.receiveShadow = true;
-        g.add(apron);
       }
-      // 東側五格停車場（Mo：至少增加可停 5 輛車的停車場）：
-      // 瀝青坪＋白線格＋編號，西側通道連泥土路與主停車位。
-      {
-        // 瀝青坪裙邊加深接地，東緣不懸空突出到下層公路上方
-        const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.2, 15.6), std('#454b52', 0.95));
-        pad.position.set(-37.0, cy + 0.055 - 1.565, -65.4); // 與內縮後山頂收費場 bounds 同步
-        pad.receiveShadow = true;
-        g.add(pad);
-        const lineMat = new THREE.MeshStandardMaterial({ color: '#fdf6e3', roughness: 0.7 });
-        MOUNTAIN_PARKING_STALLS.forEach((stall, i) => {
-          for (const dz of [-1.45, 1.45]) {
-            const line = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.03, 0.14), lineMat);
-            line.position.set(stall.x, cy + 0.1, stall.z + dz);
-            g.add(line);
-          }
-          const back = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 2.9), lineMat);
-          back.position.set(stall.x + 3.2, cy + 0.1, stall.z);
-          g.add(back);
-          // 格號（貼地數字，不立牌擋路）
-          const c = document.createElement('canvas');
-          c.width = c.height = 96;
-          const ctx = c.getContext('2d')!;
-          ctx.fillStyle = 'rgba(253,246,227,0.9)';
-          ctx.font = 'bold 64px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(i + 1), 48, 52);
-          const tex = new THREE.CanvasTexture(c);
-          tex.colorSpace = THREE.SRGBColorSpace;
-          const num = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.9, 0.9),
-            new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
-          );
-          num.rotation.x = -Math.PI / 2;
-          num.rotation.z = Math.PI / 2;
-          num.position.set(stall.x - 2.3, cy + 0.115, stall.z);
-          g.add(num);
-        });
-        // 停放車輛（2026-12-15 Mo：打 X 的 2 號格那台刪除，其餘方塊車
-        // 換真實模型）：只留 4 號格一台 SUV，1/2/3/5 格空著可停。
-        const demoAnchor = new THREE.Group();
-        demoAnchor.position.set(MOUNTAIN_PARKING_STALLS[3].x, cy + 0.09, MOUNTAIN_PARKING_STALLS[3].z);
-        demoAnchor.rotation.y = Math.PI / 2; // 車頭朝西（倒車入格姿態）
-        g.add(demoAnchor);
-        attachParkedCar(demoAnchor, 'suv', 0xd9c9a3, 4.7);
-      }
-      // 邊界木護欄（北/西/南緣，東南泥土路入口留缺口）
-      const fenceMat = std(WOOD_DARK, 0.9);
-      const fenceRun = (x1: number, z1: number, x2: number, z2: number) => {
-        const len = Math.hypot(x2 - x1, z2 - z1);
-        const n = Math.max(2, Math.round(len / 2.2));
-        for (let i = 0; i <= n; i++) {
-          const px = x1 + (x2 - x1) * (i / n);
-          const pz = z1 + (z2 - z1) * (i / n);
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.0, 7), fenceMat);
-          post.position.set(px, cy + 0.5, pz);
-          post.castShadow = true;
-          g.add(post);
-        }
-        for (const ry of [0.92, 0.55]) {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, len), fenceMat);
-          rail.position.set((x1 + x2) / 2, cy + ry, (z1 + z2) / 2);
-          rail.rotation.y = Math.atan2(x2 - x1, z2 - z1);
-          g.add(rail);
-        }
-      };
 
-      // 杉木參天（Mo）：營地北/西/西南緣高大杉木森林感，
-      // 東南一角留空無樹，開闊視角看海邊和沙灘，觀景角拍照。
+      // 東側五格：白線、編號、通道箭頭與南端迴轉灣標線。
+      const lineMat = new THREE.MeshStandardMaterial({ color: '#fdf6e3', roughness: 0.7 });
+      MOUNTAIN_PARKING_STALLS.forEach((stall, i) => {
+        for (const dz of [-1.45, 1.45]) {
+          const line = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.03, 0.14), lineMat);
+          line.position.set(stall.x, cy + 0.12, stall.z + dz);
+          g.add(line);
+        }
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 2.9), lineMat);
+        back.position.set(stall.x + 3.2, cy + 0.12, stall.z);
+        g.add(back);
+        const c = document.createElement('canvas');
+        c.width = c.height = 96;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = 'rgba(253,246,227,0.92)';
+        ctx.font = 'bold 64px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), 48, 52);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const num = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.9, 0.9),
+          new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+        );
+        num.rotation.x = -Math.PI / 2;
+        num.rotation.z = Math.PI / 2;
+        num.position.set(stall.x - 2.3, cy + 0.135, stall.z);
+        g.add(num);
+      });
+      const demoAnchor = new THREE.Group();
+      demoAnchor.position.set(MOUNTAIN_PARKING_STALLS[3].x, cy + 0.11, MOUNTAIN_PARKING_STALLS[3].z);
+      demoAnchor.rotation.y = Math.PI / 2;
+      g.add(demoAnchor);
+      attachParkedCar(demoAnchor, 'suv', 0xd9c9a3, 4.7);
+      const arrow = (ax: number, az: number, ry: number) => {
+        const shaft = slabBox(0.45, 0.03, 2.2, ax, cy + 0.12, az, '#f5f0dc', ry);
+        shaft.castShadow = false;
+        const head = slabBox(1.25, 0.03, 0.45, ax - Math.sin(ry) * 1.25, cy + 0.12, az - Math.cos(ry) * 1.25, '#f5f0dc', ry);
+        head.castShadow = false;
+      };
+      arrow(-44.7, -69, Math.PI); // 進場往南
+      arrow(-42.5, -57, 0); // 出場往北
+      arrow(-40.5, -52.3, -Math.PI / 2); // 南端迴轉灣
+      // 車輛區與東南露台之間以短柱分流，車不開上行人棧道。
+      for (const bz of [-55.2, -53.6, -52.0, -50.6]) {
+        const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.75, 10), std('#394353', 0.55, 0.35));
+        bollard.position.set(-34.4, cy + 0.48, bz);
+        bollard.castShadow = true;
+        g.add(bollard);
+        slabBox(0.2, 0.08, 0.2, -34.4, cy + 0.88, bz, '#f2c14e');
+      }
+
+      // 營地單格（入口西側獨立停車灣）地面框線。
+      for (const dz of [-1.55, 1.55]) slabBox(6.6, 0.03, 0.14, MOUNTAIN_PARK.x, cy + 0.11, MOUNTAIN_PARK.z + dz, '#fdf6e3');
+      slabBox(0.14, 0.03, 3.1, MOUNTAIN_PARK.x - 3.3, cy + 0.11, MOUNTAIN_PARK.z, '#fdf6e3');
+
+      // 草地營位：兩個帳篷墊、營火石圈、野餐桌、柴堆與串燈，
+      // 形成真正的露營氛圍，且全部退離車輛通道。
+      for (const [tx, tz] of [[-58.5, -68.5], [-58.5, -59.5]] as const) {
+        flatSlab(5.6, 5.2, 1.2, tx, tz, cy + 0.11, '#cbb98f', 0.05);
+        slabBox(5.0, 0.025, 0.12, tx, cy + 0.145, tz - 2.25, '#efe6d0');
+        slabBox(5.0, 0.025, 0.12, tx, cy + 0.145, tz + 2.25, '#efe6d0');
+      }
+      for (let i = 0; i < 11; i++) {
+        const a = (i / 11) * Math.PI * 2;
+        const stone = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 6), std('#8a8f96', 0.95));
+        stone.position.set(-52 + Math.cos(a) * 1.15, cy + 0.2, -64 + Math.sin(a) * 1.15);
+        stone.scale.y = 0.65;
+        stone.castShadow = true;
+        g.add(stone);
+      }
+      for (const [lx, lz, ry] of [[-52.25, -64.1, 0.5], [-51.8, -63.9, -0.7], [-52, -64.35, 1.2]] as const) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.95, 8), std(WOOD_DARK, 0.95));
+        log.position.set(lx, cy + 0.22, lz);
+        log.rotation.set(Math.PI / 2, 0, ry);
+        log.castShadow = true;
+        g.add(log);
+      }
+      const picnic = (x: number, z: number, ry: number) => {
+        const grp = new THREE.Group();
+        grp.position.set(x, cy + 0.1, z);
+        grp.rotation.y = ry;
+        const top = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.09, 0.95), std(WOOD, 0.9));
+        top.position.y = 0.74; top.castShadow = true; grp.add(top);
+        for (const sz of [-0.72, 0.72]) {
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 0.32), std(WOOD, 0.9));
+          seat.position.set(0, 0.45, sz); seat.castShadow = true; grp.add(seat);
+        }
+        for (const sx of [-0.72, 0.72]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.72, 1.45), std(WOOD_DARK, 0.9));
+          leg.position.set(sx, 0.36, 0); leg.castShadow = true; grp.add(leg);
+        }
+        g.add(grp);
+      };
+      picnic(-49.5, -59.5, 0.25);
+      picnic(-49.5, -68.5, -0.2);
+      // 柴堆（營火旁整齊堆放）
+      for (let row = 0; row < 3; row++) {
+        for (let i = 0; i < 4 - row; i++) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.05, 8), std(row % 2 ? WOOD : WOOD_DARK, 0.95));
+          log.position.set(-49.8, cy + 0.22 + row * 0.2, -61.7 + i * 0.24 + row * 0.12);
+          log.rotation.z = Math.PI / 2;
+          log.castShadow = true;
+          g.add(log);
+        }
+      }
+      // 串燈：四支木柱圍住草地營火區，暖黃燈泡垂線（夜晚氛圍）。
+      const lightPoles: [number, number][] = [[-60.5, -70.5], [-48.8, -70.5], [-48.8, -57.8], [-60.5, -57.8]];
+      for (const [px, pz] of lightPoles) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.1, 8), std(WOOD_DARK, 0.9));
+        pole.position.set(px, cy + 1.65, pz);
+        pole.castShadow = true;
+        g.add(pole);
+      }
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color: '#ffd98a', emissive: new THREE.Color('#ffb84d'), emissiveIntensity: 1.6, roughness: 0.4,
+      });
+      for (let i = 0; i < lightPoles.length; i++) {
+        const [ax, az] = lightPoles[i];
+        const [bx, bz] = lightPoles[(i + 1) % lightPoles.length];
+        const pts: THREE.Vector3[] = [];
+        for (let k = 0; k <= 12; k++) {
+          const u = k / 12;
+          pts.push(new THREE.Vector3(ax + (bx - ax) * u, cy + 3.15 - Math.sin(u * Math.PI) * 0.42, az + (bz - az) * u));
+        }
+        const wire = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.018, 5),
+          std('#2e2a24', 0.8)
+        );
+        g.add(wire);
+        for (let k = 1; k < 8; k++) {
+          const u = k / 8;
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 7), bulbMat);
+          bulb.position.set(ax + (bx - ax) * u, cy + 3.08 - Math.sin(u * Math.PI) * 0.42, az + (bz - az) * u);
+          g.add(bulb);
+        }
+      }
+      // 步道地燈（低矮暖光，不擋路）
+      for (const [lx, lz] of [[-47.2, -71.2], [-47.2, -67], [-47.2, -61], [-47.2, -55], [-54, -64.9], [-59, -64.9]] as const) {
+        slabBox(0.22, 0.42, 0.22, lx, cy + 0.31, lz, '#394353');
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 7), bulbMat);
+        lamp.position.set(lx, cy + 0.58, lz);
+        g.add(lamp);
+      }
+
+      // 杉木森林邊：西／北／南緣參天，東南觀景與車輛區留空。
       const cedarSpots: [number, number, number][] = [
-        [-58, -61.5, 2.1], [-54, -61.2, 1.8], [-50, -61.2, 2.2], [-46, -61.5, 1.9], [-45.8, -63.5, 2.0],
-        [-59, -65, 2.2], [-59, -69, 1.9], [-58.5, -73, 2.1],
-        [-55, -74, 1.8],
-        [-57.5, -63, 1.6],
+        [-62, -75, 2.0], [-62, -68, 2.25], [-62, -61, 1.9], [-61.5, -54.5, 1.75],
+        [-60, -77.2, 1.85], [-55, -77.4, 2.05],
+        [-63, -57.5, 1.65], [-28.3, -75.5, 1.55], [-28.3, -56.5, 1.45],
       ];
       for (const [tx, tz, ts] of cedarSpots) {
         const tree = models.pineTree.clone();
-        tree.scale.set(ts * 0.72, ts * 1.05, ts * 0.72); // 參天高瘦，不擋鏡頭
+        tree.scale.set(ts * 0.72, ts * 1.05, ts * 0.72);
         tree.rotation.y = (tx * 7 + tz * 3) % Math.PI;
-        tree.position.set(tx, cy - 0.1, tz);
+        tree.position.set(tx, cy - 0.02, tz);
         g.add(tree);
+        const planter = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 0.42, 12), std('#7a5a38', 0.95));
+        planter.position.set(tx, cy + 0.24, tz);
+        planter.castShadow = true;
+        planter.receiveShadow = true;
+        g.add(planter);
       }
-      // 東南觀景角長椅（無樹遮擋，面朝海邊沙灘拍照）
-      const bench = new THREE.Group();
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.09, 0.5), std(WOOD, 0.9));
-      seat.position.y = 0.48;
-      bench.add(seat);
-      const back = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.42, 0.07), std(WOOD, 0.9));
-      back.position.set(0, 0.85, -0.24);
-      back.rotation.x = -0.16;
-      bench.add(back);
-      for (const sx of [-0.8, 0.8]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.48, 0.44), std(SAGE_DARK, 0.8, 0.2));
-        leg.position.set(sx, 0.24, 0);
-        bench.add(leg);
+      // 觀景長椅（南側棧道，面朝海岸）
+      for (const bx of [-58.5, -51.5]) {
+        const bench = new THREE.Group();
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.09, 0.5), std(WOOD, 0.9));
+        seat.position.y = 0.48; bench.add(seat);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.42, 0.07), std(WOOD, 0.9));
+        back.position.set(0, 0.85, -0.24); back.rotation.x = -0.16; bench.add(back);
+        for (const sx of [-0.8, 0.8]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.48, 0.44), std(SAGE_DARK, 0.8, 0.2));
+          leg.position.set(sx, 0.24, 0); bench.add(leg);
+        }
+        bench.position.set(bx, cy + 0.12, -51.7);
+        bench.rotation.y = Math.PI;
+        bench.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
+        g.add(bench);
       }
-      bench.position.set(-46.8, cy + 0.28, -61.8);
-      bench.rotation.y = 0.7; // 面朝東南海岸沙灘
-      bench.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-      g.add(bench);
-      fenceRun(-58.6, -61.2, -45.6, -61.2); // 南緣（螺旋車道不蹭欄；東南觀景角留空看海）
-      fenceRun(-58.6, -61.2, -58.6, -73.8); // 西緣（退到下層車道外）
-      fenceRun(-58.6, -73.8, -53.5, -73.8); // 北緣（入口＋迴轉淨空留寬缺口）
-      fenceRun(-36.9, -73.2, -33.3, -73.2); // 停車場南緣（閘口東側至閘門機，開口寬 7.9m 供倒車出格車尾掃掠）
-      fenceRun(-33.3, -73.2, -33.3, -57.6); // 停車場東緣（格後護欄）
-      fenceRun(-40.6, -57.6, -33.3, -57.6); // 停車場北緣（5 號格後方）
+
+      // 平台周邊護欄：沿圓角邊界連續設置，北側只留正式入口缺口。
+      // 護欄在橋面上（碰撞帶高度），下層車輛不受影響。
+      const fenceMat = std(WOOD_DARK, 0.9);
+      const railRun = (x1: number, z1: number, x2: number, z2: number) => {
+        const len = Math.hypot(x2 - x1, z2 - z1);
+        if (len < 0.3) return;
+        const n = Math.max(1, Math.round(len / 2.1));
+        for (let i = 0; i <= n; i++) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 1.05, 7), fenceMat);
+          post.position.set(x1 + (x2 - x1) * (i / n), cy + 0.58, z1 + (z2 - z1) * (i / n));
+          post.castShadow = true;
+          g.add(post);
+        }
+        for (const ry of [1.02, 0.62]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, len), fenceMat);
+          rail.position.set((x1 + x2) / 2, cy + ry, (z1 + z2) / 2);
+          rail.rotation.y = Math.atan2(x2 - x1, z2 - z1);
+          rail.castShadow = true;
+          g.add(rail);
+        }
+      };
+      const inset = 0.45;
+      const minX = b.minX + inset, maxX = b.maxX - inset;
+      const minZ = b.minZ + inset, maxZ = b.maxZ - inset;
+      railRun(minX + 5, minZ, -48.2, minZ); // 北緣西段
+      railRun(-38.6, minZ, maxX - 5, minZ); // 北緣東段（入口缺口 -48.2..-38.6）
+      railRun(minX, minZ + 5, minX, maxZ - 5); // 西緣
+      railRun(maxX, minZ + 5, maxX, maxZ - 5); // 東緣
+      railRun(minX + 5, maxZ, maxX - 5, maxZ); // 南緣
+      // 四個圓角以短段連接
+      const corner = (cx0: number, cz0: number, a0: number, a1: number) => {
+        let prev: [number, number] | null = null;
+        for (let i = 0; i <= 5; i++) {
+          const a = a0 + (a1 - a0) * (i / 5);
+          const pt: [number, number] = [cx0 + Math.cos(a) * (MOUNTAIN_DECK_RADIUS - inset), cz0 + Math.sin(a) * (MOUNTAIN_DECK_RADIUS - inset)];
+          if (prev) railRun(prev[0], prev[1], pt[0], pt[1]);
+          prev = pt;
+        }
+      };
+      corner(minX + MOUNTAIN_DECK_RADIUS - inset, minZ + MOUNTAIN_DECK_RADIUS - inset, Math.PI, Math.PI * 1.5);
+      corner(maxX - MOUNTAIN_DECK_RADIUS + inset, minZ + MOUNTAIN_DECK_RADIUS - inset, Math.PI * 1.5, Math.PI * 2);
+      corner(maxX - MOUNTAIN_DECK_RADIUS + inset, maxZ - MOUNTAIN_DECK_RADIUS + inset, 0, Math.PI * 0.5);
+      corner(minX + MOUNTAIN_DECK_RADIUS - inset, maxZ - MOUNTAIN_DECK_RADIUS + inset, Math.PI * 0.5, Math.PI);
     }
 
     // 大岩石已移除（2026-12-14 Mo）：營地邊緣不再放巨石，護欄守邊界。
@@ -489,26 +639,49 @@ export class MountainSystem {
 
   /** 全域碰撞障礙：路牌、盥洗間、取水/電源樁、觀景台欄杆、邊緣巨石。 */
   public getObstacles(): Obstacle[] {
+    const cy = MOUNTAIN_CAMP_HEIGHT;
+    // minY=橋面+0.6（碰撞以車高 1.8m 計）：下層車輛接近橋面高度仍須淨空，
+    // 不能被橋上杉木／護欄隔空擋住（2026-12-20 下層實測）。
+    const deckObs = (o: Obstacle): Obstacle => ({ ...o, minY: cy + 1.1, maxY: cy + 1.35 });
     const obs: Obstacle[] = [
-      // 山腳大路標碰撞由 phase2 提供（同一位置不重複）
       { x: MOUNTAIN_SIGN.x, z: MOUNTAIN_SIGN.z, radius: 0.22, label: '路牌' },
-      { x: MOUNTAIN_WASHROOM.x, z: MOUNTAIN_WASHROOM.z, radius: 0, hw: 1.75, hl: 1.35, label: '盥洗間' },
-      { x: MOUNTAIN_WATER_TAP.x, z: MOUNTAIN_WATER_TAP.z, radius: 0.4, label: '取水龍頭' },
-      { x: MOUNTAIN_POWER_POST.x, z: MOUNTAIN_POWER_POST.z, radius: 0.4, label: '電源樁' },
-      // 觀景台山谷側欄杆（平台可走上，欄杆擋住不掉下去）
-      { x: MOUNTAIN_OVERLOOK.x, z: MOUNTAIN_OVERLOOK.z + 1.4, radius: 0, hw: 3.2, hl: 0.14, label: '觀景台欄杆' },
-      { x: MOUNTAIN_OVERLOOK.x + 3.1, z: MOUNTAIN_OVERLOOK.z, radius: 0, hw: 0.14, hl: 1.5, label: '觀景台欄杆' },
-      { x: -52.1, z: -61.2, radius: 0, hw: 6.5, hl: 0.14, label: '營地護欄' },
-      { x: -58.6, z: -67.5, radius: 0, hw: 0.14, hl: 6.3, label: '營地護欄' },
-      { x: -56.05, z: -73.8, radius: 0, hw: 2.55, hl: 0.14, label: '營地護欄' },
-      { x: -46.8, z: -61.8, radius: 0.7, label: '觀景角長椅' },
-      { x: -35.1, z: -73.2, radius: 0, hw: 1.8, hl: 0.14, label: '停車場護欄' },
-      { x: -33.3, z: -65.4, radius: 0, hw: 0.14, hl: 7.8, label: '停車場護欄' },
-      { x: -36.95, z: -57.6, radius: 0, hw: 3.65, hl: 0.14, label: '停車場護欄' },
-      { x: MOUNTAIN_PARKING_STALLS[3].x, z: MOUNTAIN_PARKING_STALLS[3].z, radius: 0, hw: 2.35, hl: 1.0, label: '停放車輛' },
-      ...([[-58,-61.5],[-54,-61.2],[-50,-61.2],[-46,-61.5],[-45.8,-63.5],[-59,-65],[-59,-69],[-58.5,-73],[-55,-74],[-57.5,-63]] as const)
-        .map(([x, z]) => ({ x, z, radius: 0.85, label: '杉木' })),
+      deckObs({ x: MOUNTAIN_WASHROOM.x, z: MOUNTAIN_WASHROOM.z, radius: 0, hw: 1.75, hl: 1.35, label: '盥洗間' }),
+      deckObs({ x: MOUNTAIN_WATER_TAP.x, z: MOUNTAIN_WATER_TAP.z, radius: 0.45, label: '取水龍頭' }),
+      deckObs({ x: MOUNTAIN_POWER_POST.x, z: MOUNTAIN_POWER_POST.z, radius: 0.45, label: '電源樁' }),
+      // 南側觀景棧道欄杆與長椅
+      deckObs({ x: MOUNTAIN_OVERLOOK.x, z: MOUNTAIN_OVERLOOK.z + 2.2, radius: 0, hw: 6.75, hl: 0.14, label: '觀景台欄杆' }),
+      deckObs({ x: MOUNTAIN_OVERLOOK.x + 6.65, z: MOUNTAIN_OVERLOOK.z, radius: 0, hw: 0.14, hl: 2.3, label: '觀景台欄杆' }),
+      deckObs({ x: -58.5, z: -51.7, radius: 0.75, label: '觀景長椅' }),
+      deckObs({ x: -51.5, z: -51.7, radius: 0.75, label: '觀景長椅' }),
+      // 平台周邊護欄（只擋橋面上的人車，下層道路淨空）
+      deckObs({ x: -53.4, z: -78.55, radius: 0, hw: 5.2, hl: 0.14, label: '營地護欄' }),
+      deckObs({ x: -32.4, z: -78.55, radius: 0, hw: 6.2, hl: 0.14, label: '營地護欄' }),
+      deckObs({ x: -63.55, z: -64, radius: 0, hw: 0.14, hl: 10.2, label: '營地護欄' }),
+      deckObs({ x: -26.45, z: -64, radius: 0, hw: 0.14, hl: 10.2, label: '營地護欄' }),
+      deckObs({ x: -45, z: -49.45, radius: 0, hw: 14.2, hl: 0.14, label: '營地護欄' }),
+      // 營火、野餐桌、柴堆、串燈柱、步道燈
+      deckObs({ x: -52, z: -64, radius: 1.25, label: '營火石圈' }),
+      deckObs({ x: -49.5, z: -59.5, radius: 1.05, label: '野餐桌' }),
+      deckObs({ x: -49.5, z: -68.5, radius: 1.05, label: '野餐桌' }),
+      deckObs({ x: -49.8, z: -61.3, radius: 0.65, label: '柴堆' }),
+      ...([[-60.5, -70.5], [-48.8, -70.5], [-48.8, -57.8], [-60.5, -57.8]] as const)
+        .map(([x, z]) => deckObs({ x, z, radius: 0.22, label: '串燈柱' })),
+      ...([[-47.2, -71.2], [-47.2, -67], [-47.2, -61], [-47.2, -55]] as const)
+        .map(([x, z]) => deckObs({ x, z, radius: 0.24, label: '步道燈' })),
+      // 車輛區分流短柱（不讓車開上東南行人露台）
+      ...([-55.2, -53.6, -52.0, -50.6] as const)
+        .map((z) => deckObs({ x: -34.4, z, radius: 0.24, label: '分流短柱' })),
+      deckObs({ x: MOUNTAIN_PARKING_STALLS[3].x, z: MOUNTAIN_PARKING_STALLS[3].z, radius: 0, hw: 2.35, hl: 1.0, label: '停放車輛' }),
+      ...([[-62, -75], [-62, -68], [-62, -61], [-61.5, -54.5], [-60, -77.2], [-55, -77.4], [-63, -57.5], [-28.3, -75.5], [-28.3, -56.5]] as const)
+        .map(([x, z]) => deckObs({ x, z, radius: 0.95, label: '杉木' })),
     ];
+    // 橋墩碰撞只在橋下高度生效，且墩位已避開下層車道。
+    for (const px of [-61, -53, -45, -38, -29]) {
+      for (const pz of [-76, -68, -60, -52]) {
+        if (getMountainRoadDistance(px, pz) < 5.8) continue;
+        obs.push({ x: px, z: pz, radius: 0.62, label: '平台橋墩', minY: 0, maxY: cy - 0.6 });
+      }
+    }
     return obs;
   }
 
@@ -572,14 +745,14 @@ export class MountainSystem {
 
   public isOnOverlook(px: number, pz: number): boolean {
     return (
-      Math.abs(px - MOUNTAIN_OVERLOOK.x) < 3.2 &&
-      Math.abs(pz - MOUNTAIN_OVERLOOK.z) < 1.6
+      Math.abs(px - MOUNTAIN_OVERLOOK.x) < 6.7 &&
+      Math.abs(pz - MOUNTAIN_OVERLOOK.z) < 2.4
     );
   }
 
   /** Camera anchor for the overlook view: standing on the deck, looking south down the valley. */
   public getOverlookEye(): THREE.Vector3 {
-    const y = getTerrainHeight(MOUNTAIN_OVERLOOK.x, MOUNTAIN_OVERLOOK.z);
+    const y = MOUNTAIN_CAMP_HEIGHT;
     return new THREE.Vector3(MOUNTAIN_OVERLOOK.x, y + 1.9, MOUNTAIN_OVERLOOK.z + 0.6);
   }
 

@@ -4,11 +4,11 @@ import {
   getMountainRoadPointAtArc,
   getMountainRoadProgress,
   getMountainRoadHeightAtArc,
+  getSurfaceHeight,
   getTerrainHeight,
   MOUNTAIN_CARRIAGEWAY_HALF,
   MOUNTAIN_GUARDRAIL_OFFSET,
   MOUNTAIN_LANE_CENTER_OFFSET,
-  MOUNTAIN_PARK,
   MOUNTAIN_ROAD_LENGTH,
   MOUNTAIN_SHOULDER_HALF,
 } from './terrain';
@@ -75,6 +75,8 @@ function milestoneSignPos(frac: number): { x: number; z: number; dx: number; dz:
 /** 護欄缺口：兩端出入口＋觀景停靠區進出（上山右側）。 */
 function guardrailGap(arc: number, side: number): boolean {
   if (arc < 3.5 || arc > MOUNTAIN_ROAD_LENGTH - 18) return true; // 山頂出口泥土路入口＋迴轉淨空
+  // 山頂下方螺旋護欄不挖缺口：碰撞改帶高度範圍，上層停車場
+  // 車輛不會被下層護欄隔空擋住，下層車道護欄保持完整。
   const vpArc = getMountainRoadProgress(VIEWPOINT_PARK.x, VIEWPOINT_PARK.z).arc;
   return side < 0 && Math.abs(arc - vpArc) < 16; // 觀景點在螺旋外側，進出走廊整段留缺口
 }
@@ -502,7 +504,7 @@ export class Phase2Scenery {
 
     // --- 兩端營地停車位：白線框＋P＋角落三角錐 ---
     this.addParkingSpot(BEACH_PARK_POS.x, BEACH_PARK_POS.z, 0.5);
-    this.addParkingSpot(MOUNTAIN_PARK.x, MOUNTAIN_PARK.z, 0, false); // 山頂平地停車區：車頭朝北順泥土路進格，只留白線
+    // 山頂單格框線由 mountain.ts 架橋平台統一繪製，不重複疊線。
 
     // --- 抵達引導箭頭（琥珀色浮動錐＋地面光圈，main 控制顯示目標）---
     const cone = new THREE.Mesh(
@@ -630,6 +632,8 @@ export class Phase2Scenery {
           hl: 3.1,
           yaw: Math.atan2(p.dx, p.dz),
           label: '山路護欄',
+          minY: getMountainRoadHeightAtArc(arc) - 0.1,
+          maxY: getMountainRoadHeightAtArc(arc) + 0.9,
         });
       }
     }
@@ -643,7 +647,7 @@ export class Phase2Scenery {
       return;
     }
     this.guide.visible = true;
-    const y = getTerrainHeight(target.x, target.z);
+    const y = getSurfaceHeight(target.x, target.z);
     this.guide.position.set(target.x, y + Math.sin(elapsed * 2.4) * 0.28, target.z);
     this.guide.rotation.y = elapsed * 0.9;
     const s = 1 + Math.sin(elapsed * 3.2) * 0.07;

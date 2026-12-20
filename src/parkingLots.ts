@@ -61,7 +61,7 @@ export const PAID_PARKING_LOTS: PaidParkingLot[] = [
     // 場地，等待車輛不凸出路面。車格倒車入格、車頭朝西向通道。
     id: 'familymart', name: '全家斜對面後方智慧充電停車場', shortName: '全家後方智慧停車場',
     fee: 30, groundY: 2,
-    bounds: { minX: 218, maxX: 242.4, minZ: -679.2, maxZ: -656.8 },
+    bounds: { minX: 218, maxX: 242.4, minZ: -684, maxZ: -652 }, // 兩端各加 4.8m 迴轉淨空，邊格定位點不穿圍籬,
     gate: { x: 218, z: -668, side: 'west' },
     attraction: { x: 193, z: -640, label: '全家店門' },
     aisle: { x: 225.5, z: -668 },
@@ -77,7 +77,7 @@ export const PAID_PARKING_LOTS: PaidParkingLot[] = [
     // 場地不凸出路面。車格倒車入格、車頭朝東向通道。
     id: 'seven', name: '7-Eleven 斜對面後方智慧充電停車場', shortName: '7-Eleven 後方智慧停車場',
     fee: 30, groundY: 2,
-    bounds: { minX: 169.6, maxX: 194, minZ: -1119.2, maxZ: -1096.8 },
+    bounds: { minX: 169.6, maxX: 194, minZ: -1124, maxZ: -1092 }, // 兩端各加 4.8m 迴轉淨空，邊格換格不穿圍籬卡住,
     gate: { x: 194, z: -1108, side: 'east' },
     attraction: { x: 219, z: -1080, label: '7-Eleven 店門' },
     aisle: { x: 186.5, z: -1108 },
@@ -91,14 +91,14 @@ export const PAID_PARKING_LOTS: PaidParkingLot[] = [
     // (-50,-68) 約 13m 以上；補南側通道閘門、繳費機與每格充電座。
     id: 'summit', name: '山頂露營場收費充電停車場', shortName: '山頂停車場',
     fee: 30, groundY: 26,
-    bounds: { minX: -44.8, maxX: -33.2, minZ: -73.2, maxZ: -57.6 },
-    gate: { x: -42.8, z: -73.2, side: 'south' },
+    bounds: { minX: -46.2, maxX: -27.2, minZ: -75.2, maxZ: -50.2 }, // 架橋平台東側：寬通道＋南端迴轉灣
+    gate: { x: -43.6, z: -75.2, side: 'south' },
     attraction: { x: -50, z: -68, label: '山頂營地中心' },
-    aisle: { x: -42.8, z: -65.2 },
+    aisle: { x: -43.6, z: -65.2 },
     stalls: stallRow('summit',
-      [[-37, -71], [-37, -68.1], [-37, -65.2], [-37, -62.3], [-37, -59.4]],
+      [[-36.5, -71], [-36.5, -68.1], [-36.5, -65.2], [-36.5, -62.3], [-36.5, -59.4]],
       Math.PI / 2, 3,
-      (x, z) => ({ x: -33.55, z: z + 1.05, yaw: -Math.PI / 2 })),
+      (x, z) => ({ x: -32.55, z: z + 1.05, yaw: -Math.PI / 2 })),
   },
   {
     // 黃金海岸：海岸路南側平坦沙地整地（terrain 壓平 1.85m），
@@ -106,7 +106,7 @@ export const PAID_PARKING_LOTS: PaidParkingLot[] = [
     // 接海岸路，不塞進不平的沙丘或營地活動區。
     id: 'beach', name: '黃金海岸收費充電停車場', shortName: '黃金海岸停車場',
     fee: 30, groundY: 1.85,
-    bounds: { minX: 18, maxX: 42, minZ: 13, maxZ: 31 },
+    bounds: { minX: 13.2, maxX: 46.8, minZ: 13, maxZ: 31 }, // 左右各加 4.8m 迴轉淨空，邊格定位點不穿圍籬,
     gate: { x: 30, z: 13, side: 'north' },
     attraction: { x: 2, z: 21.5, label: '金黃沙灘營地' },
     aisle: { x: 30, z: 16.8 },
@@ -119,8 +119,11 @@ export const PAID_PARKING_LOTS: PaidParkingLot[] = [
 
 export const paidLotById = (id: string): PaidParkingLot | undefined =>
   PAID_PARKING_LOTS.find((l) => l.id === id);
-export const inPaidLot = (lot: PaidParkingLot, x: number, z: number): boolean =>
-  x >= lot.bounds.minX && x <= lot.bounds.maxX && z >= lot.bounds.minZ && z <= lot.bounds.maxZ;
+export const inPaidLot = (lot: PaidParkingLot, x: number, z: number, y?: number): boolean =>
+  x >= lot.bounds.minX && x <= lot.bounds.maxX && z >= lot.bounds.minZ && z <= lot.bounds.maxZ &&
+  // 山頂架橋平台與下層環山公路平面重疊：高度不在場地層不算進場，
+  // 下層車輛不會被誤認在智慧場內而直切上層通道。
+  (y === undefined || Math.abs(y - lot.groundY) < 3);
 /** 停車場邊界距景點的最近距離（驗證 >10m）。 */
 export const paidLotAttractionDist = (lot: PaidParkingLot): number => {
   const dx = Math.max(lot.bounds.minX - lot.attraction.x, 0, lot.attraction.x - lot.bounds.maxX);
@@ -202,7 +205,7 @@ function gateSignPose(lot: PaidParkingLot): { x: number; z: number; ry: number; 
     // 開口 x25.4..34.6；牌面 x35.3..38.5，東側淨空 0.7m。
     case 'beach': return { x: 38.8, z: 13.35, ry: Math.PI, poles: [[37.6, 13.35], [40.0, 13.35]] };
     // 牌面 x-42.0..-38.8：退在入口通道 x=-42.8 東側，柱腳不進車輛掃掠路徑。
-    case 'summit': return { x: -35.5, z: -72.9, ry: Math.PI, poles: [[-36.7, -72.9], [-34.3, -72.9]] }; // 東移至護欄段上方，避開倒車出格車尾掃掠
+    case 'summit': return { x: -34.8, z: -74.9, ry: Math.PI, poles: [[-36.0, -74.9], [-33.6, -74.9]] }; // 閘口東側，避開通道與倒車掃掠
   }
 }
 /** 繳費機位置：放在閘口旁的場內邊緣，不壓開口邊線、不進車輛掃掠路徑。 */
@@ -211,16 +214,18 @@ function paymentPose(lot: PaidParkingLot): { x: number; z: number } {
     case 'familymart': return { x: lot.gate.x + 1.2, z: lot.gate.z - 9.5 };
     case 'seven': return { x: lot.gate.x - 1.2, z: lot.gate.z + 9.5 };
     case 'beach': return { x: 38.1, z: 15.0 };
-    case 'summit': return { x: -40.4, z: -57.8 }; // 北端通道東側：南端任何位置都在倒車出格車尾掃掠內（實測三處都擦）
+    case 'summit': return { x: -38.2, z: -77.2 }; // 閘口東北場外邊緣：避開通道、迴轉灣與倒車弧掃掠
   }
 }
-/** 閘門機箱：退入場內側，不壓公路車道（北上車道距圍籬線僅 1.25m）。 */
+/** 閘門機箱（2026-12-19 Mo）：由開口邊緣往中間移，距行車中心線
+ *  約 3.35m（山頂受格位限制 4.2m），退入場內側不壓公路車道；
+ *  短桿只跨到中心線附近，不再整條 13m 橫跨開口。 */
 function gateMachinePose(lot: PaidParkingLot): { x: number; z: number; dx: number; dz: number } {
   switch (lot.id) {
-    case 'familymart': return { x: lot.gate.x + 2.2, z: lot.gate.z + 8.0, dx: 0, dz: -1 };
-    case 'seven': return { x: lot.gate.x - 2.2, z: lot.gate.z - 8.0, dx: 0, dz: 1 };
-    case 'beach': return { x: 22.0, z: 15.0, dx: 1, dz: 0 };
-    case 'summit': return { x: -36.2, z: -73.2, dx: -1, dz: 0 }; // 東移至標示牌下，避開倒車出格車尾掃掠
+    case 'familymart': return { x: lot.gate.x + 0.8, z: lot.gate.z + 3.35, dx: 0, dz: -1 };
+    case 'seven': return { x: lot.gate.x + 0.6, z: lot.gate.z - 3.35, dx: 0, dz: 1 };
+    case 'beach': return { x: 23.2, z: 13.8, dx: 1, dz: 0 };
+    case 'summit': return { x: -39.4, z: -75.9, dx: -1, dz: 0 }; // 機箱向通道中間移，短桿向上抬，避開掃掠
   }
 }
 
@@ -274,6 +279,11 @@ function buildCharger(parent: THREE.Group, lot: PaidParkingLot, stall: PaidParki
   plaque(g, `${stall.index + 1} 號充電座`, 0.52, 0.16, 0, 0.3, 0.235, 0, 'rgba(20,60,120,0.96)');
 }
 
+/** 黃金海岸前庭植栽：北側兩座貼齊前庭極角，完全退出海岸路
+ *  雙向車道與進出場掃掠路徑；北側與海岸路西行車道重疊不設植栽
+ *  （2026-12-20 實測碰撞後修正）。 */
+const BEACH_FORECOURT_PLANTERS = [[15.0, 11.2], [45.0, 11.2]] as const;
+
 export class PaidParkingSystem {
   public group = new THREE.Group();
   private gateArms = new Map<string, { arm: THREE.Group; open01: number; hold: boolean }>();
@@ -312,9 +322,25 @@ export class PaidParkingSystem {
       // 馬路 6m，閘口前留進場車道，車停在閘門前不佔馬路車道。
       const driveway = lot.id === 'familymart' ? { x: lot.gate.x - 3.65, z: lot.gate.z, w: 7.3, d: 13 }
         : lot.id === 'seven' ? { x: lot.gate.x + 3.65, z: lot.gate.z, w: 7.3, d: 13 }
-        : { x: 30, z: 7, w: 13, d: 12 };
+        : { x: 30, z: 6.9, w: 33.6, d: 12.2 }; // 黃金海岸：閘門前全寬迴轉前庭
       const driveApron = box(g, driveway.w, 0.5, driveway.d, driveway.x, gy - 0.23, driveway.z, 0x565d66, { rough: 0.95 });
       driveApron.castShadow = false;
+      if (lot.id === 'beach') {
+        // 前庭分流標線：西側進場、東側出場，中間保留完整迴轉淨空；
+        // 邊緣低緣石與植栽只放在掃掠路徑外，草坡不再侵入車道。
+        for (const lx of [23.5, 36.5]) box(g, 0.16, 0.03, 11.4, lx, gy + 0.035, 6.9, 0xf5f0dc, { cast: false });
+        for (let z = 2.2; z <= 11.8; z += 2.4) box(g, 0.14, 0.03, 1.15, 30, gy + 0.035, z, 0xf2c14e, { cast: false });
+        groundMark(g, '↺ 迴轉區', 4.8, 1.15, 19.2, gy + 0.06, 9.8, 0, 'rgba(20,60,120,0.96)');
+        groundMark(g, '進場 ↓', 3.4, 0.95, 26.7, gy + 0.06, 10.6, 0, 'rgba(10,90,60,0.96)');
+        groundMark(g, '出場 ↑', 3.4, 0.95, 33.3, gy + 0.06, 3.2, Math.PI, 'rgba(150,24,30,0.96)');
+        for (const [px, pz] of BEACH_FORECOURT_PLANTERS) {
+          box(g, 2.4, 0.42, 1.15, px, gy + 0.21, pz, 0x8a6a48, { rough: 0.9 });
+          const shrub = new THREE.Mesh(new THREE.SphereGeometry(0.72, 10, 8), mat(0x4f7d4a, 0.95));
+          shrub.position.set(px, gy + 0.72, pz); shrub.scale.y = 0.72; shrub.castShadow = true; g.add(shrub);
+        }
+        // 北緣與海岸路銜接處只畫邊線，不立圍籬擋迴轉。
+        box(g, 33.6, 0.035, 0.16, 30, gy + 0.035, 0.95, 0xf5f0dc, { cast: false });
+      }
       // 通道方向箭頭（進場／出場）
       const arrow = (ax: number, az: number, ry: number) => {
         const shaft = box(g, 0.5, 0.03, 2.4, ax, gy + 0.035, az, 0xf5f0dc, { cast: false });
@@ -324,7 +350,7 @@ export class PaidParkingSystem {
         head.position.x += Math.sin(ry) * -1.3;
         head.position.z += Math.cos(ry) * -1.3;
       };
-      if (lot.id === 'beach') { arrow(26, 16.8, Math.PI); arrow(34, 16.8, 0); }
+      if (lot.id === 'beach') { arrow(26, 16.8, Math.PI); arrow(34, 16.8, 0); arrow(26.7, 7.2, Math.PI); arrow(33.3, 7.2, 0); arrow(19.2, 5.2, -Math.PI / 2); arrow(40.8, 8.6, Math.PI / 2); }
       else if (lot.id === 'familymart') { arrow(227, lot.gate.z + 6, -Math.PI / 2); arrow(227, lot.gate.z - 6, Math.PI / 2); }
       else { arrow(185, lot.gate.z + 6, Math.PI / 2); arrow(185, lot.gate.z - 6, -Math.PI / 2); }
       // 五格格線＋編號＋輪檔（格深 7.5m、格寬 3.8m，同家前停車場）
@@ -392,7 +418,7 @@ export class PaidParkingSystem {
     for (const stall of lot.stalls) buildCharger(g, lot, stall, this.chargerLeds);
     if (summit) for (const stall of lot.stalls)
       groundMark(g, '⚡ EV', 1.45, 0.55, stall.x + 2.35, gy + 0.13, stall.z, stall.yaw, 'rgba(10,90,60,0.96)');
-    // 收費閘門：機箱＋紅白桿（進場靠近自動抬起；出場繳費後放行）
+    // 收費閘門：中間機箱＋短紅白桿（進場靠近自動往上抬；出場繳費後放行）
     const gate = lot.gate;
     const machine = gateMachinePose(lot);
     const armDir = { x: machine.dx, z: machine.dz };
@@ -406,7 +432,7 @@ export class PaidParkingSystem {
     const arm = new THREE.Group();
     arm.position.set(postX, gy + 1.02, postZ);
     g.add(arm);
-    const armSegments = lot.id === 'summit' ? 9 : 26; // 山頂閘桿只跨通道，不伸進西側營地停車位
+    const armSegments = 7; // 約 3.6m 短桿，只跨到行車中心線附近
     for (let i = 0; i < armSegments; i++) {
       const seg = box(arm, 0.09, 0.16, 0.52,
         armDir.x * (0.3 + i * 0.52), 0, armDir.z * (0.3 + i * 0.52),
@@ -452,7 +478,7 @@ export class PaidParkingSystem {
     }
   }
 
-  /** main 設定閘門鎖定（出場未繳費不抬桿）。 */
+  /** main 設定閘門鎖定（出場未繳費不抬起短桿）。 */
   public setGateHold(lotId: string, hold: boolean): void {
     const e = this.gateArms.get(lotId);
     if (e) e.hold = hold;
@@ -494,9 +520,9 @@ export class PaidParkingSystem {
       e.open01 = THREE.MathUtils.clamp(
         e.open01 + Math.sign(target - e.open01) * Math.min(step, Math.abs(target - e.open01)), 0, 1);
       const ease = e.open01 * e.open01 * (3 - 2 * e.open01);
-      // 桿身水平伸出，抬起往上轉（不撐進地底）
-      if (lot.gate.side === 'east') e.arm.rotation.x = ease * 1.45;
-      else if (lot.gate.side === 'west') e.arm.rotation.x = -ease * 1.45;
+      // 短桿開啟時一律往上抬起（Mo 2026-12-19 再次確認；各場桿向不同，符號逐場對應）
+      if (lot.gate.side === 'east') e.arm.rotation.x = -ease * 1.45;
+      else if (lot.gate.side === 'west') e.arm.rotation.x = ease * 1.45;
       else e.arm.rotation.z = (gateMachinePose(lot).dx < 0 ? -1 : 1) * ease * 1.45;
     }
   }
@@ -506,8 +532,9 @@ export class PaidParkingSystem {
     const obs: Obstacle[] = [];
     const boxObs = (x: number, z: number, hw: number, hl: number, label: string) =>
       obs.push({ x, z, radius: 0, hw, hl, label });
-    const circ = (x: number, z: number, radius: number, label: string) =>
-      obs.push({ x, z, radius, label });
+    const circ = (x: number, z: number, radius: number, label: string, groundY?: number) =>
+      obs.push(groundY === undefined ? { x, z, radius, label }
+        : { x, z, radius, label, minY: groundY + 1.1, maxY: groundY + 1.35 });
     for (const lot of PAID_PARKING_LOTS) {
       const b = lot.bounds;
       const cx = (b.minX + b.maxX) / 2;
@@ -534,7 +561,7 @@ export class PaidParkingSystem {
         }
       }
       for (const stall of lot.stalls) {
-        circ(stall.charger.x, stall.charger.z, 0.42, '充電座');
+        circ(stall.charger.x, stall.charger.z, 0.42, '充電座', lot.id === 'summit' ? lot.groundY : undefined);
         if (stall.occupied && lot.id !== 'summit') {
           obs.push({
             x: stall.x, z: stall.z, radius: 0,
@@ -546,10 +573,14 @@ export class PaidParkingSystem {
       }
       // 閘門機箱／繳費機／販賣機碰撞（閘口開口本身留空不擋車）
       const machine = gateMachinePose(lot);
-      circ(machine.x, machine.z, 0.45, '收費閘門機');
-      for (const [px, pz] of gateSignPose(lot).poles) circ(px, pz, 0.22, '停車場標示牌柱');
+      circ(machine.x, machine.z, 0.45, '收費閘門機', lot.id === 'summit' ? lot.groundY : undefined);
+      for (const [px, pz] of gateSignPose(lot).poles) circ(px, pz, 0.22, '停車場標示牌柱', lot.id === 'summit' ? lot.groundY : undefined);
       const { x: payX, z: payZ } = paymentPose(lot);
-      circ(payX, payZ, 0.42, '繳費機');
+      circ(payX, payZ, 0.42, '繳費機', lot.id === 'summit' ? lot.groundY : undefined);
+      if (lot.id === 'beach') {
+        for (const [px, pz] of BEACH_FORECOURT_PLANTERS)
+          circ(px, pz, 0.8, '前庭植栽');
+      }
       if (lot.id !== 'summit') {
         const vmX = lot.id === 'beach' ? b.minX + 1.2 : lot.id === 'familymart' ? b.maxX - 2.6 : b.minX + 2.6;
         const vmZ = lot.id === 'beach' ? b.minZ + 1.4 : b.maxZ - 1.6;

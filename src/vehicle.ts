@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Obstacle, TurnSignalMode } from './types';
 import { resolveObstacles } from './collision';
-import { getConnectorProgress, CONNECTOR_LENGTH, getMountainRoadDistance, getShoreZ, getTerrainHeight, getTerrainNormal, WORLD_HALF } from './terrain';
+import { getConnectorProgress, CONNECTOR_LENGTH, getMountainRoadDistance, getShoreZ, getSurfaceHeight, getTerrainNormal, WORLD_HALF } from './terrain';
 
 export interface VehicleInput {
   throttle: number; // -1..1
@@ -451,7 +451,7 @@ export class CampervanController {
       this.buildFrontEnd(sageMat, glassMat, chromeMat, frontNoseMesh, beltlineMesh);
     }
 
-    this.y = getTerrainHeight(this.x, this.z);
+    this.y = getSurfaceHeight(this.x, this.z);
     this.syncTransform(1.0);
     scene.add(this.root);
   }
@@ -1296,7 +1296,7 @@ export class CampervanController {
     const local = new THREE.Vector3(s * 2.35, 0, -0.92);
     this.root.updateMatrixWorld(true);
     local.applyMatrix4(this.root.matrixWorld);
-    local.y = getTerrainHeight(local.x, local.z);
+    local.y = getSurfaceHeight(local.x, local.z, this.y);
     return local;
   }
 
@@ -2178,7 +2178,10 @@ export class CampervanController {
     this.z = z;
     this.yaw = yaw;
     this.speed = 0;
-    this.y = getTerrainHeight(x, z);
+    this.steerAngle = 0;
+    // 明確傳送到下層環山公路時不可沿用傳送前的橋面高度；
+    // 平台核心（遠離下層中心線）才直接落在橋面。
+    this.y = getSurfaceHeight(x, z);
     this.syncTransform(1.0);
   }
 
@@ -2319,7 +2322,7 @@ export class CampervanController {
         for (const off of fwdOff) {
           const cx = nextX + fwdX * -off;
           const cz = nextZ + fwdZ * -off;
-          const res = resolveObstacles(cx, cz, 1.02, obstacles);
+          const res = resolveObstacles(cx, cz, 1.02, obstacles, getSurfaceHeight(nextX, nextZ, this.y));
           if (res.hit) {
             hitAny = true;
             this.lastCollisionAt = { x: nextX, z: nextZ, label: res.label };
@@ -2338,7 +2341,7 @@ export class CampervanController {
 
     this.x = nextX;
     this.z = nextZ;
-    this.y = getTerrainHeight(this.x, this.z);
+    this.y = getSurfaceHeight(this.x, this.z, this.y);
 
     // Animate steering wheel & wheels
     if (this.steeringWheel) {
@@ -2397,7 +2400,7 @@ export class CampervanController {
     const localDoor = new THREE.Vector3(2.15, 0, 0.25);
     this.root.updateMatrixWorld(true);
     localDoor.applyMatrix4(this.root.matrixWorld);
-    localDoor.y = getTerrainHeight(localDoor.x, localDoor.z);
+    localDoor.y = getSurfaceHeight(localDoor.x, localDoor.z, this.y);
     return localDoor;
   }
 
@@ -2413,7 +2416,7 @@ export class CampervanController {
     const localRear = new THREE.Vector3(0, 0, 3.35);
     this.root.updateMatrixWorld(true);
     localRear.applyMatrix4(this.root.matrixWorld);
-    localRear.y = getTerrainHeight(localRear.x, localRear.z);
+    localRear.y = getSurfaceHeight(localRear.x, localRear.z, this.y);
     return localRear;
   }
 
@@ -2429,7 +2432,7 @@ export class CampervanController {
     const localDrop = new THREE.Vector3(1.15, 0, 3.85);
     this.root.updateMatrixWorld(true);
     localDrop.applyMatrix4(this.root.matrixWorld);
-    localDrop.y = getTerrainHeight(localDrop.x, localDrop.z);
+    localDrop.y = getSurfaceHeight(localDrop.x, localDrop.z, this.y);
     return localDrop;
   }
 
@@ -2465,7 +2468,7 @@ export class CampervanController {
       behind.applyAxisAngle(this.tmpUp, this.orbitYaw);
       behind.y += this.orbitPitch * 3.0;
       behind.applyMatrix4(this.root.matrixWorld);
-      const minH = getTerrainHeight(behind.x, behind.z) + 1.0;
+      const minH = getSurfaceHeight(behind.x, behind.z, this.y) + 1.0;
       if (behind.y < minH) behind.y = minH;
       camera.position.lerp(behind, Math.min(1, dt * 6.5));
       const target = new THREE.Vector3(0, 1.5, -2.5).applyMatrix4(this.root.matrixWorld);

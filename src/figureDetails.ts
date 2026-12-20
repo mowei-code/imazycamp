@@ -397,10 +397,23 @@ export class RiggedFigure {
             mat.metalnessMap = null;
             mat.metalness = 0;
             if (heroTint[mat.name] !== undefined) {
-              mat.color.setHex(heroTint[mat.name]);
-              // 保險自發光：貼圖或光照在 iPad 上失效時人物也不會整身變黑
-              mat.emissive.setHex(heroTint[mat.name]);
-              mat.emissiveIntensity = 0.22;
+              // 不要用保險色乘掉衣服／皮膚貼圖，否則 iPad 上只剩扁平
+              // 色塊（2026-12-19 Mo：人物材質不見）。貼圖存在時以
+              // 貼圖為準並用同一張圖自發光；無貼圖才用保險色。
+              if (mat.map) {
+                // 保險色與貼圖解耦（2026-12-20 Mo：人物又全黑）：
+                // 舊版 emissiveMap 用同一張貼圖，iPad 貼圖上傳失敗
+                // 時漫反射與自發光一起黑。改用已知膚色／衣色作
+                // 平面自發光底色，貼圖正常時細節由漫反射呈現。
+                mat.color.setHex(0xffffff);
+                mat.emissive.setHex(heroTint[mat.name]);
+                mat.emissiveMap = null;
+                mat.emissiveIntensity = 0.34;
+              } else {
+                mat.color.setHex(heroTint[mat.name]);
+                mat.emissive.setHex(heroTint[mat.name]);
+                mat.emissiveIntensity = 0.55;
+              }
             } else if (mat.color.getHex() === 0x000000) {
               mat.color.setHex(0xffffff);
             }
@@ -409,6 +422,17 @@ export class RiggedFigure {
               mat.map.colorSpace = THREE.SRGBColorSpace;
               mat.map.anisotropy = 4;
               mat.map.needsUpdate = true;
+              if (heroTint[mat.name] === undefined) {
+                // 眼睛／牙齒／舌頭／眉毛等小材質同樣解耦保險
+                const smallFallback: Record<string, number> = {
+                  Eyes: 0xf5f2ea, Teeth: 0xf2ead8, Tongue: 0xc96a6a,
+                  Mouth: 0x8a4a42, Eyebrows: 0x5a4636, Eyelashes: 0x3a2e26,
+                };
+                mat.emissive.setHex(smallFallback[mat.name] ?? 0xd8c8b8);
+                mat.emissiveMap = null;
+                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.3);
+                if (mat.color.getHex() === 0x000000) mat.color.setHex(0xffffff);
+              }
             }
             mat.needsUpdate = true;
           }

@@ -111,7 +111,14 @@ function buildBaseballCap(main: number, woman: boolean): THREE.Group {
         const orig = m.material as THREE.MeshStandardMaterial;
         const tinted = orig.clone();
         tinted.map = null;
+        tinted.normalMap = null;
+        tinted.metalnessMap = null;
+        tinted.roughnessMap = null;
+        tinted.metalness = 0;
         tinted.color = new THREE.Color(main);
+        tinted.emissive = new THREE.Color(main);
+        tinted.emissiveMap = null;
+        tinted.emissiveIntensity = 0.3;
         tinted.roughness = 0.92;
         m.material = tinted;
       }

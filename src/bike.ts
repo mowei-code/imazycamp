@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { BikeState, Obstacle } from './types';
-import { getShoreZ, getTerrainHeight, getTerrainNormal, WORLD_HALF } from './terrain';
+import { getShoreZ, getSurfaceHeight, getTerrainNormal, WORLD_HALF } from './terrain';
 import { findFreeSpot, moveWithCollision, resolveObstacles, vanObstacle } from './collision';
 import {
   buildHand,
@@ -399,7 +399,7 @@ export class MountainBikeController {
     this.leanAngle = 0.09; // Kickstand lean when parked
     this.x = worldPos.x;
     this.z = worldPos.z;
-    this.y = getTerrainHeight(this.x, this.z);
+    this.y = getSurfaceHeight(this.x, this.z, worldPos.y > 0 ? worldPos.y : undefined);
     this.yaw = yaw;
 
     this.scene.add(this.root);
@@ -458,7 +458,7 @@ export class MountainBikeController {
     const leftZ = this.z + Math.sin(this.yaw) * 1.05;
     this.lastWalkX = leftX;
     this.lastWalkZ = leftZ;
-    return new THREE.Vector3(leftX, getTerrainHeight(leftX, leftZ), leftZ);
+    return new THREE.Vector3(leftX, getSurfaceHeight(leftX, leftZ, this.y), leftZ);
   }
 
   // 牽車時把車放下：車停在原地，騎士站在車旁等著
@@ -470,7 +470,7 @@ export class MountainBikeController {
     this.tiltGroup.rotation.z = this.leanAngle;
     this.standPos.set(
       this.x - Math.cos(this.yaw) * 1.05,
-      getTerrainHeight(this.x - Math.cos(this.yaw) * 1.05, this.z + Math.sin(this.yaw) * 1.05),
+      getSurfaceHeight(this.x - Math.cos(this.yaw) * 1.05, this.z + Math.sin(this.yaw) * 1.05, this.y),
       this.z + Math.sin(this.yaw) * 1.05
     );
     this.standYaw = Math.atan2(-(this.x - this.standPos.x), -(this.z - this.standPos.z));
@@ -512,7 +512,7 @@ export class MountainBikeController {
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
     this.yaw += dy * Math.min(1, dt * 6);
-    this.y += (getTerrainHeight(this.x, this.z) - this.y) * Math.min(1, dt * 8);
+    this.y += (getSurfaceHeight(this.x, this.z, this.y) - this.y) * Math.min(1, dt * 8);
     this.speed = moveSpeed;
     this.wheelSpin -= (moveSpeed * dt) / 0.372;
     // GLB 轉了 180 度，本地 X 軸與世界相反，輪轉角度取負號才往前滾
@@ -533,10 +533,10 @@ export class MountainBikeController {
     // Return a clean standing position to the left of the bike
     const leftX = this.x - Math.cos(this.yaw) * 1.05;
     const leftZ = this.z + Math.sin(this.yaw) * 1.05;
-    this.standPos.set(leftX, getTerrainHeight(leftX, leftZ), leftZ);
+    this.standPos.set(leftX, getSurfaceHeight(leftX, leftZ, this.y), leftZ);
     // 騎士站在車旁等著，面向單車
     this.standYaw = Math.atan2(-(this.x - leftX), -(this.z - leftZ));
-    return new THREE.Vector3(leftX, getTerrainHeight(leftX, leftZ), leftZ);
+    return new THREE.Vector3(leftX, getSurfaceHeight(leftX, leftZ, this.y), leftZ);
   }
 
   public addLookDelta(dx: number, dy: number): void {
@@ -687,14 +687,14 @@ export class MountainBikeController {
     const res = resolveObstacles(nextX, nextZ, 0.55, [
       ...obstacles,
       vanObstacle(vanPos.x, vanPos.z, vanYaw),
-    ]);
+    ], getSurfaceHeight(nextX, nextZ, this.y));
     nextX = res.x;
     nextZ = res.z;
     if (res.hit) this.speed *= 0.4;
 
     this.x = nextX;
     this.z = nextZ;
-    this.y = getTerrainHeight(this.x, this.z);
+    this.y = getSurfaceHeight(this.x, this.z, this.y);
 
     // Animate spinning tires, steering fork, and pedaling crankset
     const wheelRadius = 0.372;
@@ -751,7 +751,7 @@ export class MountainBikeController {
       behind.applyAxisAngle(this.tmpUp, this.orbitYaw);
       behind.y += this.orbitPitch * 2.0;
       behind.applyMatrix4(this.root.matrixWorld);
-      const minH = getTerrainHeight(behind.x, behind.z) + 0.65;
+      const minH = getSurfaceHeight(behind.x, behind.z, this.y) + 0.65;
       if (behind.y < minH) behind.y = minH;
       if (this.snapCamera) {
         camera.position.copy(behind);

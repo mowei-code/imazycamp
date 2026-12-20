@@ -1568,6 +1568,9 @@ export class JourneySystem {
   private carryModel: THREE.Group | null = null;
   private garageDoor: THREE.Mesh;
   private doorOpen01 = 0;
+  /** 車開出車庫後，捲門晚幾秒才開始關（Mo 2026-12-20 更正：
+   *  不是放慢關門速度，關門速度維持原樣）。 */
+  private garageDoorCloseWait = 0;
   public doorOpening = false;
   private tvScreen: THREE.Mesh;
   private checklistEl: HTMLDivElement;
@@ -1626,10 +1629,10 @@ export class JourneySystem {
   public familyMartModelMeshes = 0;
   /** 7-Eleven GLB 已載入的 mesh 數（合併材質後約 15），供驗證。 */
   public sevenModelMeshes = 0;
-  /** 家前停車場收費閘門桿（車靠近自動抬起）。 */
+  /** 家前停車場收費閘門欄杆（完整跨開口，車靠近自動往上抬）。 */
   private homeGateArm: THREE.Group | null = null;
   public homeGateOpen01 = 0;
-  /** 出場未繳費時 main 鎖住閘門不抬桿（2026-12-17 Mo：離開要繳費）。 */
+  /** 出場未繳費時 main 鎖住閘門不抬起短桿（2026-12-17 Mo：離開要繳費）。 */
   public homeGateHold = false;
   public coffeeArmCount = 0;
   /** 客廳茶几咖啡杯的熱氣（2026-12-14 Mo：咖啡色液面＋冒熱氣）。 */
@@ -3488,29 +3491,34 @@ export class JourneySystem {
     fence(178, -19.4, 0.1, 22.4);
     fence(190.2, -8.2, 24.4, 0.1);
     fence(190.2, -30.6, 24.4, 0.1);
-    fence(202.4, -26.4, 0.1, 8.4);
-    fence(202.4, -12.4, 0.1, 8.4);
-    // 收費閘門：機箱＋紅白桿（進場靠近自動抬起；出場繳費後放行）
-    roundedBox(g, 0.55, 1.15, 0.45, 202.4, fy + 0.58, -16.4, 0xf2c14e, { radius: 0.06 });
-    box(g, 0.4, 0.3, 0.05, 202.4, fy + 0.88, -16.16, 0x222831, { cast: false });
-    sphere(g, 0.07, 202.4, fy + 1.28, -16.4, 0xff5a4e, { cast: false });
+    // 東側南段圍籬移除：南下轉入掃掠必擦圍籬角，入口全寬開放
+    fence(202.4, -11.5, 0.1, 6.6);
+    // 收費閘門：機器在開口北側、欄杆完整跨開口往上抬（2026-12-20 Mo：少了一半）
+    roundedBox(g, 0.55, 1.15, 0.45, 200.2, fy + 0.58, -14.2, 0xf2c14e, { radius: 0.06 });
+    box(g, 0.4, 0.3, 0.05, 200.2, fy + 0.88, -13.96, 0x222831, { cast: false });
+    sphere(g, 0.07, 200.2, fy + 1.28, -14.2, 0xff5a4e, { cast: false });
     const arm = new THREE.Group();
-    arm.position.set(202.4, fy + 1.02, -16.6);
+    arm.position.set(200.2, fy + 1.02, -14.2);
     g.add(arm);
-    for (let i = 0; i < 11; i++)
+    // 完整跨過閘門開口（Mo 2026-12-20：欄杆少了一半）：機箱在
+    // 開口北側 z=-14.2，舊 7 段只到 z≈-17.9、剛進開口就斷掉；
+    // 14 段紅白桿到 z≈-21.5，橫跨開口 z-22.2..-16.6 幾乎全寬，
+    // 開啟時整支往上抬（見 update 的 rotation.x）。
+    for (let i = 0; i < 14; i++)
       box(arm, 0.09, 0.16, 0.52, 0, 0, -0.3 - i * 0.52, i % 2 ? 0xffffff : 0xe1251b, { cast: false });
     this.homeGateArm = arm;
-    // 閘門牌雙立柱立在開口北側圍籬邊；牌面 z-15.9..-12.9，
-    // 與開口 z-22.2..-16.6 保留 0.7m 淨空，不浮在車道上也不侵入開口。
+    // 閘門牌雙立柱立在開口北側圍籬邊並北移（2026-12-19 Mo 卡
+    // 起落架旁）：牌面 z-13.1..-9.9，離開出場南轉掃掠路徑，
+    // 不浮在車道上也不侵入開口；繳費機同步北移至 z=-12.6。
     parkingPoleSign(g, ['🅿 收費停車場', '出場請先繳費 NT$30／次'], 'rgba(20,60,120,0.97)',
-      202.4, fy, -14.4, Math.PI / 2);
+      202.4, fy, -11.5, Math.PI / 2);
     // 收費機：螢幕、票口、按鍵（閘門內側，出場繳費點）
-    roundedBox(g, 0.6, 1.35, 0.5, 201.5, fy + 0.68, -14.7, 0x394353, { radius: 0.06 });
-    box(g, 0.44, 0.34, 0.04, 201.5, fy + 1.08, -14.43, 0x9fe4ff, { emissive: 0x5fb6dd, cast: false });
-    box(g, 0.34, 0.06, 0.04, 201.5, fy + 0.78, -14.43, 0x11161c, { cast: false });
-    for (let i = 0; i < 3; i++) sphere(g, 0.035, 201.32 + i * 0.18, fy + 0.6, -14.43, 0xf2c14e, { cast: false });
-    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.02, 0.28, 201.5 + px, fy + 1.47, -14.7, 0x6b7682, { rough: 0.35 });
-    parkingPlaque(g, '🎫 繳費機', 0.68, 0.22, 201.5, fy + 1.68, -14.7, 0, 'rgba(20,32,28,0.96)');
+    roundedBox(g, 0.6, 1.35, 0.5, 201.5, fy + 0.68, -12.6, 0x394353, { radius: 0.06 });
+    box(g, 0.44, 0.34, 0.04, 201.5, fy + 1.08, -12.33, 0x9fe4ff, { emissive: 0x5fb6dd, cast: false });
+    box(g, 0.34, 0.06, 0.04, 201.5, fy + 0.78, -12.33, 0x11161c, { cast: false });
+    for (let i = 0; i < 3; i++) sphere(g, 0.035, 201.32 + i * 0.18, fy + 0.6, -12.33, 0xf2c14e, { cast: false });
+    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.02, 0.28, 201.5 + px, fy + 1.47, -12.6, 0x6b7682, { rough: 0.35 });
+    parkingPlaque(g, '🎫 繳費機', 0.68, 0.22, 201.5, fy + 1.68, -12.6, 0, 'rgba(20,32,28,0.96)');
     // 自動販賣機：紅機身、玻璃櫥窗飲料排、取物口（北東角不擋通道）
     const vm = new THREE.Group();
     vm.position.set(199.5, fy, -9.7);
@@ -3898,10 +3906,10 @@ export class JourneySystem {
     // （舊版 7-Eleven 一盞落在店外停車格）、強度加大並登記夜間補亮，
     // 日夜都明亮；天花加自發光燈條看得出有燈。
     for (const lx of [2.5, -3, -8.5]) {
-      const inLight = new THREE.PointLight(0xfff4e0, 40, 30, 1.25);
+      const inLight = new THREE.PointLight(0xfff4e0, 20, 34, 1.12);
       inLight.position.set(dir * lx, 3.05, 0);
       g.add(inLight);
-      this.indoorLights.push({ light: inLight, base: 40 });
+      this.indoorLights.push({ light: inLight, base: 20 });
       for (const lz of [-4.2, 0, 4.2]) {
         const strip = box(g, 0.5, 0.07, 3.4, dir * lx, 3.32, lz * STORE_GLB_WIDE, 0xfff8e6,
           { emissive: 0xfff1cc, cast: false });
@@ -3996,7 +4004,9 @@ export class JourneySystem {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
           meshes++;
-          mesh.castShadow = true;
+          // 店內 GLB 不投射太陽陰影：屋頂＋貨架自陰影在 iPad 上會把
+          // 整店壓成黑面；仍接收外來陰影，靠室內燈＋貼圖自發光判讀。
+          mesh.castShadow = false;
           mesh.receiveShadow = true;
           // 細緻貼圖（2026-12-17 重繪 256px 商品標籤／地板／金屬紋理）：
           // 各向異性過濾讓斜看貨架商品紋理不糊成色塊
@@ -4009,23 +4019,41 @@ export class JourneySystem {
             // 貼圖，場景無環境反射圖時金屬面只剩黑。依材質名校正：
             // 只有 metal 給低金屬度，其餘非金屬；移除金屬粗糙貼圖避免
             // 再次乘黑；貼圖同時作低強度自發光保險，iPad 光照失效也不全黑。
-            const isMetal = (m.name ?? '').startsWith('metal_');
             const isGlass = (m.name ?? '').startsWith('glass_') || m.transparent;
-            m.metalness = isMetal ? 0.25 : 0;
-            m.roughness = isGlass ? 0.25 : isMetal ? 0.45 : 0.72;
+            // iPad 回歸根因：兩店各 31–34 種材質、每種 base+normal+MR
+            // 三張圖，加上全場大量點光源，Safari 很容易讓店內材質
+            // 變黑／只剩灰塊。店內尺度看不出法線細節，全部拿掉
+            // normal/MR，只保留 baseColor；金屬度一律 0，避免無反射黑面。
+            m.metalness = 0;
+            m.roughness = isGlass ? 0.28 : 0.68;
             m.metalnessMap = null;
             m.roughnessMap = null;
+            m.normalMap = null;
+            m.aoMap = null;
             if (m.map) {
-              m.map.anisotropy = 8; m.map.needsUpdate = true;
-              // 自發光只作防全黑保險：太高會把商品標籤/設備紋理洗成淡色塊
-              // （2026-12-17 Mo：櫥窗物品設備沒上材質紋理）。
-              m.emissive = new THREE.Color(0xffffff);
-              m.emissiveMap = m.map;
-              m.emissiveIntensity = isGlass ? 0.05 : 0.08;
-              m.envMapIntensity = 0.45;
-              m.color.multiplyScalar(0.92);
+              m.map.colorSpace = THREE.SRGBColorSpace;
+              m.map.anisotropy = 4; m.map.needsUpdate = true;
+              // 保險色必須與貼圖解耦（2026-12-20 Mo：店內又全黑）：
+              // 舊版 emissiveMap 用同一張貼圖，iPad 貼圖上傳失敗時
+              // 漫反射與自發光一起黑。材質名尾碼就是原始 RGB
+              // （product_210_45_45），拿它作平面自發光底色；貼圖
+              // 正常時標籤細節由漫反射呈現，貼圖失效時至少保留
+              // 商品／貨架本身的顏色，永遠不整片黑。
+              const rgb = /_(\d+)_(\d+)_(\d+)$/.exec(m.name ?? '');
+              const fallback = rgb
+                ? new THREE.Color(Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255)
+                : new THREE.Color(0xd8d3c8);
+              m.emissive = fallback;
+              m.emissiveMap = null;
+              m.emissiveIntensity = isGlass ? 0.05 : 0.34;
+              m.envMapIntensity = 0.35;
+              m.color.setHex(0xffffff);
+            } else if (!isGlass) {
+              // 無貼圖材質（屋頂／簷板／貨架骨架）同樣自發光保險，
+              // 不靠太陽／室內燈，晨霧與陰影下不整片黑。
+              m.emissive = m.color.clone();
+              m.emissiveIntensity = 0.55;
             }
-            if (m.normalMap) { m.normalMap.anisotropy = 8; m.normalScale.set(0.7, 0.7); }
             m.needsUpdate = true;
           }
         });
@@ -4208,12 +4236,27 @@ export class JourneySystem {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const m of mats) {
           const sm = m as THREE.MeshStandardMaterial;
-          if (sm.name === 'Paint_White') { sm.roughness = 0.18; sm.metalness = 0.08; }
+          // 全域材質保險：拿掉法線圖、金屬度封頂、平面保險色與貼圖解耦
+          sm.normalMap = null; sm.metalnessMap = null; sm.roughnessMap = null;
+          sm.metalness = Math.min(sm.metalness, 0.12);
+          if (sm.map) {
+            const robotFallback: Record<string, number> = {
+              Paint_White: 0xf2f5f7, Paint_Grey: 0x9aa4ae,
+              Plastic_Dark: 0x3a4048, Rubber: 0x2c3036,
+            };
+            sm.emissive = new THREE.Color(robotFallback[sm.name] ?? 0xd8dde2);
+            sm.emissiveMap = null;
+            sm.emissiveIntensity = 0.3;
+            sm.color.setHex(0xffffff);
+          }
+          if (sm.name === 'Paint_White') { sm.roughness = 0.32; sm.metalness = 0.02; }
           if (sm.name === 'Light_Blue') {
             sm.emissive = new THREE.Color(0x1e9be0);
+            sm.emissiveMap = null;
             sm.emissiveIntensity = 2.4;
           }
-          if (sm.name === 'Glass_Dark') { sm.roughness = 0.06; sm.metalness = 0.35; }
+          if (sm.name === 'Glass_Dark') { sm.roughness = 0.06; sm.metalness = 0.12; }
+          sm.needsUpdate = true;
         }
       });
       robotAnchor.add(robot);
@@ -4303,8 +4346,16 @@ export class JourneySystem {
             sm.needsUpdate = true;
           }
           if (sm.name === 'Paint_Grey' || sm.name === 'Steel_Dark') { sm.map = null; sm.color = new THREE.Color(sm.name === 'Paint_Grey' ? 0xd4d9e0 : 0x565d66); sm.metalness = 0.35; sm.roughness = 0.3; sm.emissive = new THREE.Color(0x14181e); sm.needsUpdate = true; }
+          if (sm.name === 'Plastic_Dark' || sm.name === 'Rubber') {
+            sm.map = null; sm.normalMap = null;
+            sm.color = new THREE.Color(sm.name === 'Rubber' ? 0x2c3036 : 0x3a4048);
+            sm.metalness = 0.05; sm.roughness = 0.6;
+            sm.emissive = new THREE.Color(sm.name === 'Rubber' ? 0x14171b : 0x1a1e24);
+            sm.emissiveMap = null; sm.needsUpdate = true;
+          }
           if (sm.name === 'Light_Blue') {
             sm.emissive = new THREE.Color(0x1e9be0);
+            sm.emissiveMap = null;
             sm.emissiveIntensity = 2.0;
           }
         }
@@ -4356,15 +4407,33 @@ export class JourneySystem {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
+        const fixed = mats.map((m) => {
           const sm = (m as THREE.MeshStandardMaterial).clone();
-          if (sm.name === 'Paint_White') { sm.roughness = 0.18; sm.metalness = 0.08; }
+          sm.metalness = Math.min(sm.metalness, 0.08);
+          sm.roughness = Math.max(sm.roughness, 0.32);
+          sm.normalMap = null; sm.metalnessMap = null; sm.roughnessMap = null;
+          if (sm.map) {
+            sm.map.colorSpace = THREE.SRGBColorSpace;
+            // 同商店：保險色與貼圖解耦，貼圖失效不黑身
+            const robotFallback: Record<string, number> = {
+              Paint_White: 0xf2f5f7, Paint_Grey: 0x9aa4ae,
+              Plastic_Dark: 0x3a4048, Rubber: 0x2c3036,
+            };
+            sm.emissive = new THREE.Color(robotFallback[sm.name] ?? 0xd8dde2);
+            sm.emissiveMap = null;
+            sm.emissiveIntensity = 0.3;
+            sm.color.setHex(0xffffff);
+          } else if (sm.color.getHex() === 0x000000) sm.color.setHex(0xf2f5f7);
+          if (sm.name === 'Paint_White') { sm.roughness = 0.32; sm.metalness = 0.02; }
           if (sm.name === 'Light_Blue') {
             sm.emissive = new THREE.Color(store.accent);
+            sm.emissiveMap = null;
             sm.emissiveIntensity = 2.2;
           }
-          mesh.material = sm;
-        }
+          sm.needsUpdate = true;
+          return sm;
+        });
+        mesh.material = Array.isArray(mesh.material) ? fixed : fixed[0];
       });
       anchor.add(robot);
       const joints: Record<string, THREE.Object3D> = {};
@@ -4632,6 +4701,7 @@ export class JourneySystem {
     this.closeShop();
     this.doorOpening = false;
     this.doorOpen01 = 0;
+    this.garageDoorCloseWait = 0;
     this.garageDoor.position.y = JOURNEY_FLOOR_Y + 1.7;
     for (const d of this.storeDoors.values()) { d.open01 = 0; d.target = 0; }
     for (const item of JOURNEY_ITEMS) {
@@ -5523,12 +5593,12 @@ export class JourneySystem {
     box(178, -19.4, 0.12, 11.2, '停車場圍籬');
     box(190.2, -8.2, 12.2, 0.12, '停車場圍籬');
     box(190.2, -30.6, 12.2, 0.12, '停車場圍籬');
-    box(202.4, -26.4, 0.12, 4.2, '停車場圍籬');
-    box(202.4, -12.4, 0.12, 4.2, '停車場圍籬');
-    circ(202.4, -16.4, 0.42, '收費閘門');
-    circ(202.4, -15.6, 0.22, '停車場標示牌柱');
-    circ(202.4, -13.2, 0.22, '停車場標示牌柱');
-    circ(201.5, -14.7, 0.42, '繳費機');
+    // 東側南段圍籬碰撞同步移除（入口全寬）
+    box(202.4, -11.5, 0.12, 3.3, '停車場圍籬');
+    circ(200.2, -14.2, 0.42, '收費閘門');
+    circ(202.4, -12.7, 0.22, '停車場標示牌柱');
+    circ(202.4, -10.3, 0.22, '停車場標示牌柱');
+    circ(201.5, -12.6, 0.42, '繳費機');
     box(199.5, -9.7, 0.62, 0.45, '自動販賣機');
     obs.push({ x: HOME_PARK_STALL_X, z: HOME_PARK_STALL_Z[4], radius: 0, hw: 2.18, hl: 0.92, yaw: Math.PI / 2, label: '停放車輛' });
     // 聯絡小路護欄/木欄（連續 OBB 段，車擋在路外滑開不穿模）＋
@@ -5655,7 +5725,16 @@ export class JourneySystem {
       if (this.doorOpening && nearDoorX && vz > -13 && vz < 7) target = 1;
       else if (this.stage === 'highway' && nearDoorX && vz > -13 && vz < -5) target = 1; // 剛出門還沒完全離開
       else if (this.stage === 'returning' && Math.hypot(vx - GARAGE_CENTER.x, vz + 8.15) < 20) target = 1;
-      const step = dt / 2.2;
+      // 車開出後晚 3 秒才開始關（Mo 2026-12-20 更正）：車尾完全
+      // 離開門口（target 轉 0）後先保持全開 3 秒，之後才以原速度
+      // 關上；只套用出發（highway）方向，回程進庫停好照舊即時關。
+      // 車若在等待期間又回到門口，target 回 1 並重新計時，不夾車。
+      if (target === 1) this.garageDoorCloseWait = 3;
+      else if (this.stage === 'highway' && this.doorOpen01 > 0 && this.garageDoorCloseWait > 0) {
+        this.garageDoorCloseWait -= dt;
+        target = 1;
+      }
+      const step = dt / 2.2; // 開／關速度維持原樣，不放慢
       this.doorOpen01 = THREE.MathUtils.clamp(
         this.doorOpen01 + Math.sign(target - this.doorOpen01) * Math.min(step, Math.abs(target - this.doorOpen01)), 0, 1);
       const e = this.doorOpen01 * this.doorOpen01 * (3 - 2 * this.doorOpen01);
@@ -5683,7 +5762,7 @@ export class JourneySystem {
       sm.color.set(sensed ? 0x51e07a : 0xff5a4e);
       sm.emissive.set(sensed ? 0x1fae4e : 0xff2d1e);
     }
-    // 家前停車場閘門：進場車靠近 8m 內自動抬桿；出場未繳費 main 鎖住不抬
+    // 家前停車場閘門：進場車靠近 8m 內欄杆自動往上抬；出場未繳費 main 鎖住
     {
       const dist = Math.hypot(this.vanRoot.position.x - HOME_PARK_GATE.x,
         this.vanRoot.position.z - HOME_PARK_GATE.z);
@@ -5693,7 +5772,7 @@ export class JourneySystem {
         this.homeGateOpen01 + Math.sign(target - this.homeGateOpen01) *
         Math.min(step, Math.abs(target - this.homeGateOpen01)), 0, 1);
       const e = this.homeGateOpen01 * this.homeGateOpen01 * (3 - 2 * this.homeGateOpen01);
-      // 桿身沿 -z 伸出：rotation.x 為正時桿端往上抬（負值撐進地底，2026-12-17 Mo）
+      // 欄杆沿 -z 完整跨開口，開啟時整支往上抬起（Mo 2026-12-19/20 確認）
       if (this.homeGateArm) this.homeGateArm.rotation.x = e * 1.45;
     }
     // 機器人店員揮手迎客（兩店相位錯開）
