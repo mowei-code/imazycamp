@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { normalizeImportedMaterial } from './materialFallback';
 
 /**
  * 全域停放車輛真實模型（2026-12-15 Mo：方塊車換更真實的模型）。
@@ -60,11 +61,9 @@ export function attachParkedCar(
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const cloned = mats.map((m) => {
           const sm = (m as THREE.MeshStandardMaterial).clone();
-          // 全域材質保險：法線圖拿掉、金屬度封頂（無反射來源時
-          // 高金屬在 iPad 整片黑）、平面保險色與貼圖解耦。
-          sm.normalMap = null; sm.metalnessMap = null; sm.roughnessMap = null;
+          // 全域材質保險統一走 materialFallback，新增功能不再漏改。
           const chrome = sm.name === 'Chrome' || sm.name === 'Mirror';
-          sm.metalness = Math.min(sm.metalness, chrome ? 0.55 : 0.3);
+          normalizeImportedMaterial(sm, { preserveColor: true, emissiveIntensity: 0.18, maxMetalness: chrome ? 0.35 : 0.12 });
           if (sm.name.startsWith('Paint')) {
             sm.color.set(color);
             sm.roughness = 0.32;

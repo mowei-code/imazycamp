@@ -167,7 +167,7 @@ export class Phase2Scenery {
       const asphaltTex = new THREE.CanvasTexture(asphaltCanvas);
       asphaltTex.wrapS = asphaltTex.wrapT = THREE.RepeatWrapping;
       asphaltTex.colorSpace = THREE.SRGBColorSpace;
-      asphaltTex.anisotropy = 8;
+      asphaltTex.anisotropy = 2;
       // 路肩碎石帶（鋪面全寬）→ 瀝青車道面 → 標線（逐層微抬高避免閃爍）
       ribbon(0, MOUNTAIN_SHOULDER_HALF * 2, 0.0, std('#8d7d64', 0.98), 5);
       ribbon(0, MOUNTAIN_CARRIAGEWAY_HALF * 2, 0.06,

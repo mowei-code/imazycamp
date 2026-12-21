@@ -20,7 +20,10 @@ export interface CarPlayTrackDef {
 export const CARPLAY_TRACKS: CarPlayTrackDef[] = [
   {
     title: '夕陽單車道', artist: '主題曲・mowei', icon: '🚲', theme: true, durationSec: 135,
-    lyricStarts: [18.68, 22.78, 27.56, 32.04, 37.62, 42.18, 46.92, 50.56, 55.76, 59.8, 64.58, 69.22, 93.1, 97.7, 102.28, 106.28, 111.18, 116.16],
+    // 2026-12-21 ffmpeg 人聲 onset 逐行核對：原時間軸系統性早約 0.4s
+    // （人聲能量/中心聲道比例 crossing 中位數 +0.41s），整體後移 0.40s；
+    // 《卡撘車趣》同法中位數約 0s，維持原 starts。歌詞文字不變。
+    lyricStarts: [19.08, 23.18, 27.96, 32.44, 38.02, 42.58, 47.32, 50.96, 56.16, 60.2, 64.98, 69.62, 93.5, 98.1, 102.68, 106.68, 111.58, 116.56],
     lyrics: [
       { section: 'Chorus', lines: ['夕陽單車道，陪我慢慢繞', '社子島的風，把煩惱吹跑', '珊瑚橘的車衣，迎著天色燒', '按下開始，今天就出發了'] },
       { section: 'Verse 1', lines: ['高樓一扇扇亮起金色的窗', '河水映著紅霞，路面還留著光', '戴好紅盔，握緊車把向前闖', '輪胎掠過樹影，心也變得寬敞'] },
@@ -76,7 +79,7 @@ export function lyricWindow(track: CarPlayTrackDef, elapsedSec: number, duration
   if (!cur || !track.lyrics) return null;
   const flat: string[] = [];
   for (const sec of track.lyrics) for (const line of sec.lines) flat.push(line);
-  if (cur.index < 0) return { section: '♪ 前奏', lines: [{ text: cur.line, active: true }, { text: flat[0] ?? '', active: false }] };
+  if (cur.index < 0) return { section: '♪ 前奏', lines: [{ text: cur.line, active: true }, { text: flat[0] ?? '', active: false }, { text: flat[1] ?? '', active: false }] };
   const from = Math.max(0, cur.index - 2);
   const to = Math.min(flat.length, cur.index + 3);
   return { section: cur.section, lines: flat.slice(from, to).map((text, i) => ({ text, active: from + i === cur.index })) };
@@ -101,6 +104,7 @@ export interface CarPlayOverlayState {
   windowTintOn: boolean;
   windowTintPct: number;
   wipersOn: boolean;
+  engineOn: boolean;
   raining: boolean;
   musicPlaying: boolean;
   musicMode: CarPlayMusicMode;
@@ -171,6 +175,7 @@ export interface CarPlayOverlayCallbacks {
   onToggleHandbrake: () => void;
   onToggleWindowTint: () => void;
   onToggleWipers: () => void;
+  onToggleEngine: () => void;
   onMusicToggle: () => void;
   onMusicPrev: () => void;
   onMusicNext: () => void;
@@ -808,6 +813,7 @@ export class CarPlayOverlayUI {
               <button class="cp-card warn" data-control="handbrake">🅿 手煞車<small></small></button>
               <button class="cp-card" data-control="windowtint">🕶 車窗自動變色隱蔽<small></small></button>
               <button class="cp-card" data-control="wipers">🌧 雨刷<small></small></button>
+              <button class="cp-card" data-control="engine">🔑 車鑰匙・引擎<small></small></button>
             </div>
             <div class="cp-power">
               <div class="cp-power-row"><span>🔋 車載鋰電與車頂太陽能</span><span data-cp="powerpct"></span></div>
@@ -976,6 +982,7 @@ export class CarPlayOverlayUI {
       handbrake: [state.handbrakeOn, state.handbrakeOn ? '已拉起' : '已放下'],
       windowtint: [state.windowTintOn, state.windowTintOn ? `自動・深淺 ${state.windowTintPct}%` : '關閉'],
       wipers: [state.wipersOn, state.wipersOn ? (state.raining ? '刷動中・雨天' : '刷動中') : '關閉'],
+      engine: [state.engineOn, state.engineOn ? '引擎運轉中・點按熄火' : '已熄火・點按發動'],
     };
     this.root.querySelectorAll<HTMLButtonElement>('[data-control]').forEach((btn) => {
       const [on, label] = cards[btn.dataset.control || ''] || [false, ''];
@@ -1616,6 +1623,7 @@ export class CarPlayOverlayUI {
       case 'control-handbrake': cb.onToggleHandbrake(); return true;
       case 'control-windowtint': cb.onToggleWindowTint(); return true;
       case 'control-wipers': cb.onToggleWipers(); return true;
+      case 'control-engine': cb.onToggleEngine(); return true;
       case 'ap-dest':
         if (cmd.value === 'beach' || cmd.value === 'mountain' || cmd.value === 'home') { cb.onAutopilotDest(cmd.value); return true; }
         return false;
@@ -1739,6 +1747,7 @@ export class CarPlayOverlayUI {
       handbrake: () => this.callbacks.onToggleHandbrake(),
       windowtint: () => this.callbacks.onToggleWindowTint(),
       wipers: () => this.callbacks.onToggleWipers(),
+      engine: () => this.callbacks.onToggleEngine(),
     };
     this.root.querySelectorAll<HTMLButtonElement>('[data-control]').forEach((btn) => {
       btn.addEventListener('click', () => controls[btn.dataset.control || '']?.());
@@ -2247,7 +2256,7 @@ class CarPlayRemoteClient {
       const defs: [string, string][] = [
         ['headlights', '💡 車頭燈'], ['interior', '🛋 車內燈光'], ['awning', '⛱ 車邊帳'],
         ['hazard', '⚠ 雙閃警示燈'], ['handbrake', '🅿 手煞車'], ['windowtint', '🕶 車窗自動變色'],
-        ['wipers', '🌧 雨刷'],
+        ['wipers', '🌧 雨刷'], ['engine', '🔑 車鑰匙・引擎'],
       ];
       controls.innerHTML = defs.map(([id, label]) =>
         `<button class="rm-ctl${id === 'hazard' || id === 'handbrake' ? ' warn' : ''}" data-rm-control="${id}">${label}<small></small></button>`
@@ -2506,6 +2515,7 @@ class CarPlayRemoteClient {
       handbrake: [s.handbrakeOn, s.handbrakeOn ? '已拉起' : '已放下'],
       windowtint: [s.windowTintOn, s.windowTintOn ? `自動・深淺 ${s.windowTintPct}%` : '關閉'],
       wipers: [s.wipersOn, s.wipersOn ? (s.raining ? '刷動中・雨天' : '刷動中') : '關閉'],
+      engine: [s.engineOn, s.engineOn ? '引擎運轉中・點按熄火' : '已熄火・點按發動'],
     };
     this.root.querySelectorAll<HTMLButtonElement>('[data-rm-control]').forEach((btn) => {
       const [on, label] = cards[btn.dataset.rmControl || ''] || [false, ''];

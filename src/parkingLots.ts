@@ -91,7 +91,7 @@ export const PAID_PARKING_LOTS: PaidParkingLot[] = [
     // (-50,-68) 約 13m 以上；補南側通道閘門、繳費機與每格充電座。
     id: 'summit', name: '山頂露營場收費充電停車場', shortName: '山頂停車場',
     fee: 30, groundY: 26,
-    bounds: { minX: -46.2, maxX: -27.2, minZ: -75.2, maxZ: -50.2 }, // 架橋平台東側：寬通道＋南端迴轉灣
+    bounds: { minX: -45.7, maxX: -27.2, minZ: -75.2, maxZ: -50.2 }, // 架橋平台東側：寬通道＋南端迴轉灣；西界退離泥土路轉彎軌跡，路過單格出場不誤入智慧場
     gate: { x: -43.6, z: -75.2, side: 'south' },
     attraction: { x: -50, z: -68, label: '山頂營地中心' },
     aisle: { x: -43.6, z: -65.2 },
@@ -171,7 +171,7 @@ function signTexture(lines: string[], bg: string, fg = '#ffffff'): THREE.CanvasT
     ctx.fillText(line, c.width / 2, c.height * (i + 0.5) / lines.length, c.width - 60);
   });
   const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 2;
   return tex;
 }
 /** 實體牌面：背板＋雙面字面，固定在柱體／機身上，不用浮空 Sprite。 */
@@ -534,7 +534,7 @@ export class PaidParkingSystem {
       obs.push({ x, z, radius: 0, hw, hl, label });
     const circ = (x: number, z: number, radius: number, label: string, groundY?: number) =>
       obs.push(groundY === undefined ? { x, z, radius, label }
-        : { x, z, radius, label, minY: groundY + 1.1, maxY: groundY + 1.35 });
+        : { x, z, radius, label, minY: groundY + 1.55, maxY: groundY + 1.8 }); // 山頂：下層接近橋面車輛不被隔空擋
     for (const lot of PAID_PARKING_LOTS) {
       const b = lot.bounds;
       const cx = (b.minX + b.maxX) / 2;

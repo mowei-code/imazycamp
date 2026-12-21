@@ -676,24 +676,31 @@ export class MountainBikeController {
     // Move along forward vector (-sin(yaw), 0, -cos(yaw))
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
-    let nextX = this.x + fwdX * this.speed * dt;
-    let nextZ = this.z + fwdZ * this.speed * dt;
+    // 禁止穿透：單車高速同樣子步進碰撞。
+    const moveSteps = Math.min(10, Math.max(1, Math.ceil((Math.abs(this.speed) * dt) / 0.14)));
+    const h = dt / moveSteps;
+    for (let step = 0; step < moveSteps; step++) {
+      let nextX = this.x + fwdX * this.speed * h;
+      let nextZ = this.z + fwdZ * this.speed * h;
 
-    // World bounds & shoreline limit (can cruise right along wet golden sand!)
-    nextX = THREE.MathUtils.clamp(nextX, -WORLD_HALF + 6, WORLD_HALF - 6);
-    nextZ = THREE.MathUtils.clamp(nextZ, -WORLD_HALF + 8, getShoreZ(nextX) - 1.0);
+      // World bounds & shoreline limit (can cruise right along wet golden sand!)
+      nextX = THREE.MathUtils.clamp(nextX, -WORLD_HALF + 6, WORLD_HALF - 6);
+      nextZ = THREE.MathUtils.clamp(nextZ, -WORLD_HALF + 8, getShoreZ(nextX) - 1.0);
 
-    // 全域碰撞：單車圓對全部障礙＋露營車身 OBB（不能騎穿車身/建築/樹）。
-    const res = resolveObstacles(nextX, nextZ, 0.55, [
-      ...obstacles,
-      vanObstacle(vanPos.x, vanPos.z, vanYaw),
-    ], getSurfaceHeight(nextX, nextZ, this.y));
-    nextX = res.x;
-    nextZ = res.z;
-    if (res.hit) this.speed *= 0.4;
+      // 全域碰撞：單車圓對全部障礙＋露營車身 OBB（不能騎穿車身/建築/樹）。
+      const res = resolveObstacles(nextX, nextZ, 0.55, [
+        ...obstacles,
+        vanObstacle(vanPos.x, vanPos.z, vanYaw),
+      ], getSurfaceHeight(nextX, nextZ, this.y));
+      nextX = res.x;
+      nextZ = res.z;
+      if (res.hit) this.speed *= 0.4;
 
-    this.x = nextX;
-    this.z = nextZ;
+      this.x = nextX;
+      this.z = nextZ;
+      if (this.speed === 0) break;
+    }
+
     this.y = getSurfaceHeight(this.x, this.z, this.y);
 
     // Animate spinning tires, steering fork, and pedaling crankset

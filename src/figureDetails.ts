@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { applyTextureFallback, prepareTextureForIPad } from './materialFallback';
 
 // ---------------------------------------------------------------------------
 // 卡通人物共用細節：臉、手、鞋子、上衣裝飾。
@@ -405,10 +406,13 @@ export class RiggedFigure {
                 // 舊版 emissiveMap 用同一張貼圖，iPad 貼圖上傳失敗
                 // 時漫反射與自發光一起黑。改用已知膚色／衣色作
                 // 平面自發光底色，貼圖正常時細節由漫反射呈現。
-                mat.color.setHex(0xffffff);
+                // 保留 GLB 原始 baseColorFactor（尤其 Skin/Mouth/Teeth
+                // 的暖色乘數）；舊版改白色會把膚色與五官洗淡，看起來
+                // 像材質不見。平面保險色只作低強度底色，不蓋貼圖細節。
                 mat.emissive.setHex(heroTint[mat.name]);
                 mat.emissiveMap = null;
-                mat.emissiveIntensity = 0.34;
+                mat.emissiveIntensity = 0.16;
+                applyTextureFallback(mat, heroTint[mat.name]);
               } else {
                 mat.color.setHex(heroTint[mat.name]);
                 mat.emissive.setHex(heroTint[mat.name]);
@@ -419,9 +423,7 @@ export class RiggedFigure {
             }
             mat.roughness = Math.min(mat.roughness, 0.9);
             if (mat.map) {
-              mat.map.colorSpace = THREE.SRGBColorSpace;
-              mat.map.anisotropy = 4;
-              mat.map.needsUpdate = true;
+              prepareTextureForIPad(mat.map); // 關 mipmap／anisotropy=1，避免 iPad 貼圖壓力回歸
               if (heroTint[mat.name] === undefined) {
                 // 眼睛／牙齒／舌頭／眉毛等小材質同樣解耦保險
                 const smallFallback: Record<string, number> = {
@@ -430,7 +432,8 @@ export class RiggedFigure {
                 };
                 mat.emissive.setHex(smallFallback[mat.name] ?? 0xd8c8b8);
                 mat.emissiveMap = null;
-                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.3);
+                applyTextureFallback(mat, smallFallback[mat.name] ?? 0xd8c8b8);
+                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.14);
                 if (mat.color.getHex() === 0x000000) mat.color.setHex(0xffffff);
               }
             }

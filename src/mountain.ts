@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Obstacle, WeatherType } from './types';
 import { attachParkedCar } from './parkedCars';
-import { getMountainRoadDistance, getTerrainHeight, MOUNTAIN_CAMP, MOUNTAIN_CAMP_BOUNDS, MOUNTAIN_CAMP_HEIGHT, MOUNTAIN_DECK_RADIUS, MOUNTAIN_DIRT_ROAD, MOUNTAIN_OVERLOOK, MOUNTAIN_PARK, MOUNTAIN_PARKING_STALLS, MOUNTAIN_ROAD_LENGTH } from './terrain';
+import { getMountainRoadDistance, getTerrainHeight, isSummitDeck, MOUNTAIN_CAMP, MOUNTAIN_CAMP_BOUNDS, MOUNTAIN_CAMP_HEIGHT, MOUNTAIN_DECK_POLYGON, MOUNTAIN_DIRT_ROAD, MOUNTAIN_OVERLOOK, MOUNTAIN_PARK, MOUNTAIN_PARKING_STALLS, MOUNTAIN_ROAD_LENGTH } from './terrain';
 
 // ---------------------------------------------------------------------------
 // Mountain campsite (second scene) — same art style as the beach scene:
@@ -11,8 +11,8 @@ import { getMountainRoadDistance, getTerrainHeight, MOUNTAIN_CAMP, MOUNTAIN_CAMP
 
 export const MOUNTAIN_SIGN_BEACH = { x: -71.4, z: -12 }; // 環山公路入口大路標位置（phase2 建模，退到護欄外 5m 不擋路）
 export const MOUNTAIN_SIGN = { x: -35.2, z: -79.2 }; // 營地入口歡迎牌（退到泥土路東側，不擋出口視線）
-export const MOUNTAIN_WASHROOM = { x: -58, z: -74.5 }; // 擴大後西北設施區
-export const MOUNTAIN_WATER_TAP = { x: -54.5, z: -76.5 }; // 退離單格停車灣掃掠範圍
+export const MOUNTAIN_WASHROOM = { x: -56.4, z: -71 }; // 西側草地北緣（西北斜切退出下層車道後移入平台內）
+export const MOUNTAIN_WATER_TAP = { x: -54.2, z: -73.8 }; // 單格停車灣西側、斜切邊內，退離掃掠範圍
 export const MOUNTAIN_POWER_POST = { x: -51.8, z: -77.8 }; // 北側設施帶，不擋單格進出
 
 export type MountainTargetKind =
@@ -163,22 +163,22 @@ export class MountainSystem {
 
     // --- Overlook deck（擴大後營地東南觀景角，面朝海邊沙灘）---
     const deckY = MOUNTAIN_CAMP_HEIGHT; // 南側架橋觀景棧道面
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.35, 4.6), std(WOOD, 0.9));
-    deck.position.set(MOUNTAIN_OVERLOOK.x, deckY + 0.08, MOUNTAIN_OVERLOOK.z);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.35, 4.6), std(WOOD, 0.9));
+    deck.position.set(MOUNTAIN_OVERLOOK.x + 0.6, deckY + 0.08, MOUNTAIN_OVERLOOK.z); // 西緣退到平台西緣內，不壓下層車道
     deck.castShadow = true;
     deck.receiveShadow = true;
     g.add(deck);
     const railMat = std(WOOD_DARK, 0.9);
     // 南側＋東側欄杆（看海方向，擋住不掉下去）
     for (const ry of [1.15, 0.65]) {
-      const railS = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.09, 0.09), railMat);
-      railS.position.set(MOUNTAIN_OVERLOOK.x, deckY + ry, MOUNTAIN_OVERLOOK.z + 2.2);
+      const railS = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.09, 0.09), railMat);
+      railS.position.set(MOUNTAIN_OVERLOOK.x + 0.6, deckY + ry, MOUNTAIN_OVERLOOK.z + 2.2);
       g.add(railS);
       const railE = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 4.6), railMat);
       railE.position.set(MOUNTAIN_OVERLOOK.x + 6.65, deckY + ry, MOUNTAIN_OVERLOOK.z);
       g.add(railE);
     }
-    for (let i = -6.5; i <= 6.5; i += 1.85) {
+    for (let i = -5.7; i <= 6.4; i += 1.85) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.1, 8), railMat);
       post.position.set(MOUNTAIN_OVERLOOK.x + i, deckY + 0.8, MOUNTAIN_OVERLOOK.z + 2.2);
       g.add(post);
@@ -288,17 +288,14 @@ export class MountainSystem {
 
 
     // --- 山頂森林農場完整重整（2026-12-20 Mo）---
-    // 38×30m 圓角架橋平台（約 1,109㎡，舊平台 2.43 倍）：
-    // 東側車輛／充電停車、西側草地帳篷與營火、西北盥洗設施、
-    // 北側正式入口、南側觀景棧道。橋面由邊梁、橫梁與退離下層
-    // 車道的橋墩支撐；不再用填土高牆壓住環山公路。
+    // 架橋平台（多邊形約 975㎡，舊平台兩倍以上）：東側車輛／
+    // 充電停車、西側草地帳篷與營火、盥洗設施、北側正式入口、
+    // 南側觀景棧道。入口修復：西緣退到 x=-60.6、西北斜切，
+    // 平台與橫梁整片退出下層環山公路車道包絡，車不穿平台；
+    // 橋墩退離車道中心 5.8m 以上，不再用填土高牆壓住公路。
     {
       const cy = MOUNTAIN_CAMP_HEIGHT;
       const b = MOUNTAIN_CAMP_BOUNDS;
-      const deckCx = (b.minX + b.maxX) / 2;
-      const deckCz = (b.minZ + b.maxZ) / 2;
-      const deckW = b.maxX - b.minX;
-      const deckD = b.maxZ - b.minZ;
       const roundedRect = (w: number, d: number, r: number) => {
         const sh = new THREE.Shape();
         const x = -w / 2, y = -d / 2;
@@ -328,25 +325,60 @@ export class MountainSystem {
         return mesh;
       };
 
-      // 橋面主體與深色邊梁：頂面 26.03m，車輪／人腳由分層高度貼合。
-      flatSlab(deckW, deckD, MOUNTAIN_DECK_RADIUS, deckCx, deckCz, cy + 0.03, '#b8a888', 0.58);
-      flatSlab(deckW - 0.7, deckD - 0.7, MOUNTAIN_DECK_RADIUS - 0.3, deckCx, deckCz, cy - 0.52, '#5d5142', 0.42);
-      // 橋下橫梁（淨空高於下層車輛）與橋墩：墩位逐一避開下層
-      // 車道中心 5.8m 以上，不把柱子種進馬路。
-      for (const bz of [-76, -68, -60, -52]) slabBox(deckW - 2.2, 0.55, 0.55, deckCx, cy - 1.05, bz, '#6b5a43');
-      for (const bx of [-61, -53, -38, -29]) slabBox(0.55, 0.55, deckD - 2.2, bx, cy - 1.38, deckCz, '#77644a');
-      for (const px of [-61, -53, -45, -38, -29]) {
+      // 橋面主體：多邊形薄板，頂面 26.03m、底面 25.87m。
+      // 南側跨下層公路處不再有深裙邊／橫梁壓低淨空（舊版梁底
+      // 24.35m，下層車頂必然穿梁）；車輪／人腳由分層高度貼合。
+      {
+        const sh = new THREE.Shape();
+        MOUNTAIN_DECK_POLYGON.forEach(([px, pz], i) => {
+          if (i === 0) sh.moveTo(px, pz); else sh.lineTo(px, pz);
+        });
+        sh.closePath();
+        const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.16, bevelEnabled: false });
+        geo.rotateX(Math.PI / 2); // shape (x,z) → 世界 (x,z)，擠出向下
+        const deckMesh = new THREE.Mesh(geo, std('#b8a888', 0.97));
+        deckMesh.position.y = cy + 0.03;
+        deckMesh.receiveShadow = true;
+        g.add(deckMesh);
+        // 周邊邊梁（深色 fascia）：沿多邊形邊緣垂下 0.55m，
+        // 只在平台邊界平面上，不進下層車道包絡；北緣入口段
+        // （x -48.5..-38.3）留空，車輛由同高坡面直接上橋，
+        // 不橫切一條梁／板邊過轉彎車道。
+        const poly = MOUNTAIN_DECK_POLYGON;
+        for (let i = 0; i < poly.length; i++) {
+          const [x1, z1] = poly[i];
+          const [x2, z2] = poly[(i + 1) % poly.length];
+          const len = Math.hypot(x2 - x1, z2 - z1);
+          if (len < 0.3) continue;
+          const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
+          if (mz < -78.5 && mx > -48.5 && mx < -38.3) continue; // 入口缺口
+          const fascia = slabBox(0.18, 0.55, len, mx, cy - 0.245, mz, '#5d5142');
+          fascia.rotation.y = Math.atan2(x2 - x1, z2 - z1);
+        }
+      }
+      // 橋下橫梁：只放在下層車道包絡外。橫向梁縮到東段
+      // x -46..-27.2（南側跨路點車頂淨空 >2m）；縱向梁
+      // x=-45/-38/-29 全長、x=-53 只留中段 z -74..-57，
+      // 西側 x=-61 舊梁（壓西緣車道）整根移除。梁頂貼薄板底，
+      // 梁底 25.175m，不再垂到下層車頂高度。
+      for (const bz of [-76, -68, -60, -52]) slabBox(18.8, 0.85, 0.55, -36.6, cy - 0.4, bz, '#6b5a43');
+      for (const bx of [-45, -38, -29]) slabBox(0.55, 0.85, 27.8, bx, cy - 0.4, -64, '#77644a');
+      slabBox(0.55, 0.85, 17, -53, cy - 0.4, -65.5, '#77644a');
+      // 橋墩：墩位在平台多邊形內且避開下層車道中心 5.8m 以上，
+      // 不把柱子種進馬路；墩頂接梁底。
+      for (const px of [-58, -53, -45, -38, -29]) {
         for (const pz of [-76, -68, -60, -52]) {
+          if (!isSummitDeck(px, pz)) continue;
           if (getMountainRoadDistance(px, pz) < 5.8) continue;
           const groundY = Math.min(getTerrainHeight(px, pz), cy - 2.2);
-          const hgt = (cy - 1.25) - groundY;
+          const hgt = (cy - 0.85) - groundY;
           if (hgt < 1.2) continue;
           const pier = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, hgt, 12), std('#8d8a82', 0.95));
           pier.position.set(px, groundY + hgt / 2, pz);
           pier.castShadow = true;
           pier.receiveShadow = true;
           g.add(pier);
-          slabBox(1.35, 0.32, 1.35, px, cy - 1.18, pz, '#7c766c');
+          slabBox(1.35, 0.32, 1.35, px, cy - 1.0, pz, '#7c766c');
           slabBox(1.5, 0.35, 1.5, px, groundY + 0.17, pz, '#7c766c');
         }
       }
@@ -354,17 +386,18 @@ export class MountainSystem {
       // 分區地面：東側瀝青車輛區、西側草地、中央碎石步道、
       // 南側木棧觀景區。車與人不再共用同一塊擁擠坪面。
       slabBox(18.4, 0.09, 24.4, -36.7, cy + 0.055, -62.7, '#454b52');
-      flatSlab(15.5, 20.5, 3.2, -55.4, -63.5, cy + 0.075, '#6f9e57', 0.07);
+      flatSlab(12.4, 18, 3.2, -54.5, -62, cy + 0.075, '#6f9e57', 0.07); // 草地退回多邊形內，不懸出西緣／斜切
       slabBox(2.3, 0.08, 24.5, -47.2, cy + 0.065, -64, '#c9b995');
       slabBox(16.5, 0.08, 2.2, -54.5, cy + 0.07, -64, '#c9b995');
-      slabBox(14.5, 0.1, 4.9, -55, cy + 0.06, -52.5, '#8a6544');
-      for (let x = -61.8; x <= -48.2; x += 1.15) slabBox(0.07, 0.025, 4.7, x, cy + 0.125, -52.5, '#6f4f33');
+      slabBox(12.2, 0.1, 4.9, -54.4, cy + 0.06, -52.5, '#8a6544');
+      for (let x = -60.2; x <= -48.6; x += 1.15) slabBox(0.07, 0.025, 4.7, x, cy + 0.125, -52.5, '#6f4f33');
       slabBox(6.8, 0.1, 4.6, -30.8, cy + 0.06, -52.7, '#8a6544'); // 東南行人露台
       for (let x = -33.8; x <= -27.8; x += 1.15) slabBox(0.07, 0.025, 4.4, x, cy + 0.125, -52.7, '#6f4f33');
 
-      // 北側正式入口坡道／銜接坪：環山公路出口經泥土路平順上橋，
-      // 兩側低護欄與反光柱，入口不再被平台裙邊堵住。
-      slabBox(8.6, 0.18, 5.2, -43.4, cy - 0.02, -80.2, '#9a7d55');
+      // 北側正式入口：舊入口銜接坪板（8.6×5.2m 橫跨轉彎車道）
+      // 整塊拿掉。泥土路改同高連續坡面：起點貼齊環山公路出口
+      // 路面高（約 25.96m），平順爬升到橋面 26.09m，寬度只沿
+      // 泥土路本身，不再有一塊板邊橫切轉彎車道。
       {
         const curve = new THREE.CatmullRomCurve3(
           MOUNTAIN_DIRT_ROAD.map(([x, z]) => new THREE.Vector3(x, 0, z))
@@ -373,9 +406,12 @@ export class MountainSystem {
         const verts: number[] = [];
         const idx: number[] = [];
         pts.forEach((pt, i) => {
-          const tan = curve.getTangent(i / 32);
+          const u = i / 32;
+          const tan = curve.getTangent(u);
           const nx = -tan.z, nz = tan.x;
-          for (const e of [-2.45, 2.45]) verts.push(pt.x + nx * e, cy + 0.09, pt.z + nz * e);
+          const sm = Math.min(1, u / 0.35);
+          const y = (cy - 0.04) + 0.13 * (sm * sm * (3 - 2 * sm));
+          for (const e of [-2.45, 2.45]) verts.push(pt.x + nx * e, y, pt.z + nz * e);
           if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         });
         const geo = new THREE.BufferGeometry();
@@ -446,10 +482,10 @@ export class MountainSystem {
 
       // 草地營位：兩個帳篷墊、營火石圈、野餐桌、柴堆與串燈，
       // 形成真正的露營氛圍，且全部退離車輛通道。
-      for (const [tx, tz] of [[-58.5, -68.5], [-58.5, -59.5]] as const) {
-        flatSlab(5.6, 5.2, 1.2, tx, tz, cy + 0.11, '#cbb98f', 0.05);
-        slabBox(5.0, 0.025, 0.12, tx, cy + 0.145, tz - 2.25, '#efe6d0');
-        slabBox(5.0, 0.025, 0.12, tx, cy + 0.145, tz + 2.25, '#efe6d0');
+      for (const [tx, tz] of [[-58, -66.5], [-58, -59.5]] as const) {
+        flatSlab(5.0, 5.2, 1.2, tx, tz, cy + 0.11, '#cbb98f', 0.05); // 西緣退回平台內
+        slabBox(4.6, 0.025, 0.12, tx, cy + 0.145, tz - 2.25, '#efe6d0');
+        slabBox(4.6, 0.025, 0.12, tx, cy + 0.145, tz + 2.25, '#efe6d0');
       }
       for (let i = 0; i < 11; i++) {
         const a = (i / 11) * Math.PI * 2;
@@ -495,7 +531,7 @@ export class MountainSystem {
         }
       }
       // 串燈：四支木柱圍住草地營火區，暖黃燈泡垂線（夜晚氛圍）。
-      const lightPoles: [number, number][] = [[-60.5, -70.5], [-48.8, -70.5], [-48.8, -57.8], [-60.5, -57.8]];
+      const lightPoles: [number, number][] = [[-59.9, -69.9], [-48.8, -70.5], [-48.8, -57.8], [-59.9, -57.8]]; // 西柱退回西緣／斜切內
       for (const [px, pz] of lightPoles) {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.1, 8), std(WOOD_DARK, 0.9));
         pole.position.set(px, cy + 1.65, pz);
@@ -534,10 +570,11 @@ export class MountainSystem {
       }
 
       // 杉木森林邊：西／北／南緣參天，東南觀景與車輛區留空。
+      // 杉木全部種回平台多邊形內（舊西／北緣樹位在下層車道上方，
+      // 樹幹穿車身）；植栽盆不懸出平台邊。
       const cedarSpots: [number, number, number][] = [
-        [-62, -75, 2.0], [-62, -68, 2.25], [-62, -61, 1.9], [-61.5, -54.5, 1.75],
-        [-60, -77.2, 1.85], [-55, -77.4, 2.05],
-        [-63, -57.5, 1.65], [-28.3, -75.5, 1.55], [-28.3, -56.5, 1.45],
+        [-59.6, -63, 2.0], [-59.6, -56.5, 1.8], [-59.9, -54.8, 1.5],
+        [-49.6, -77.6, 1.6], [-28.3, -75.5, 1.55], [-28.3, -56.5, 1.45],
       ];
       for (const [tx, tz, ts] of cedarSpots) {
         const tree = models.pineTree.clone();
@@ -590,27 +627,30 @@ export class MountainSystem {
         }
       };
       const inset = 0.45;
-      const minX = b.minX + inset, maxX = b.maxX - inset;
       const minZ = b.minZ + inset, maxZ = b.maxZ - inset;
-      railRun(minX + 5, minZ, -48.2, minZ); // 北緣西段
-      railRun(-38.6, minZ, maxX - 5, minZ); // 北緣東段（入口缺口 -48.2..-38.6）
-      railRun(minX, minZ + 5, minX, maxZ - 5); // 西緣
-      railRun(maxX, minZ + 5, maxX, maxZ - 5); // 東緣
-      railRun(minX + 5, maxZ, maxX - 5, maxZ); // 南緣
-      // 四個圓角以短段連接
+      // 護欄沿平台多邊形內縮 0.45m 連續設置，北側只留正式入口
+      // 缺口（-48.2..-38.6）；西北斜切段護欄跟著斜切走，
+      // 不再有一段護欄浮在下層車道上方。碰撞盒在 getObstacles
+      // 逐段對齊同一座標，車頭到護欄才停、不提前 3m。
+      railRun(-51.6, minZ, -48.2, minZ); // 北緣西段（斜切頂點到入口）
+      railRun(-38.6, minZ, -31.45, minZ); // 北緣東段
+      railRun(-60.15, -69.8, -51.6, minZ); // 西北斜切段
+      railRun(-60.15, -69.8, -60.15, -55); // 西緣
+      railRun(b.maxX - inset, -73, b.maxX - inset, -55); // 東緣
+      railRun(-54.6, maxZ, -32, maxZ); // 南緣
+      // 三個圓角以短段連接（圓心／半徑與平台多邊形一致）
       const corner = (cx0: number, cz0: number, a0: number, a1: number) => {
         let prev: [number, number] | null = null;
         for (let i = 0; i <= 5; i++) {
           const a = a0 + (a1 - a0) * (i / 5);
-          const pt: [number, number] = [cx0 + Math.cos(a) * (MOUNTAIN_DECK_RADIUS - inset), cz0 + Math.sin(a) * (MOUNTAIN_DECK_RADIUS - inset)];
+          const pt: [number, number] = [cx0 + Math.cos(a) * (6 - inset), cz0 + Math.sin(a) * (6 - inset)];
           if (prev) railRun(prev[0], prev[1], pt[0], pt[1]);
           prev = pt;
         }
       };
-      corner(minX + MOUNTAIN_DECK_RADIUS - inset, minZ + MOUNTAIN_DECK_RADIUS - inset, Math.PI, Math.PI * 1.5);
-      corner(maxX - MOUNTAIN_DECK_RADIUS + inset, minZ + MOUNTAIN_DECK_RADIUS - inset, Math.PI * 1.5, Math.PI * 2);
-      corner(maxX - MOUNTAIN_DECK_RADIUS + inset, maxZ - MOUNTAIN_DECK_RADIUS + inset, 0, Math.PI * 0.5);
-      corner(minX + MOUNTAIN_DECK_RADIUS - inset, maxZ - MOUNTAIN_DECK_RADIUS + inset, Math.PI * 0.5, Math.PI);
+      corner(-32, -73, -Math.PI / 2, 0); // 東北
+      corner(-32, -55, 0, Math.PI / 2); // 東南
+      corner(-54.6, -55, Math.PI / 2, Math.PI); // 西南
     }
 
     // 大岩石已移除（2026-12-14 Mo）：營地邊緣不再放巨石，護欄守邊界。
@@ -640,31 +680,41 @@ export class MountainSystem {
   /** 全域碰撞障礙：路牌、盥洗間、取水/電源樁、觀景台欄杆、邊緣巨石。 */
   public getObstacles(): Obstacle[] {
     const cy = MOUNTAIN_CAMP_HEIGHT;
-    // minY=橋面+0.6（碰撞以車高 1.8m 計）：下層車輛接近橋面高度仍須淨空，
-    // 不能被橋上杉木／護欄隔空擋住（2026-12-20 下層實測）。
-    const deckObs = (o: Obstacle): Obstacle => ({ ...o, minY: cy + 1.1, maxY: cy + 1.35 });
+    // 高度帶 cy+1.55..cy+1.8（碰撞以車高 1.8m 計）：橋面車輛／
+    // 行人（y=26）生效；下層車輛爬升到 y≤25.7（入口北緣轉彎）
+    // 時 bodyY+1.8 仍低於 minY，不被橋上護欄／杉木隔空擋住
+    // （舊帶 cy+1.1 起，入口轉彎車 y=25.6 就撞北緣護欄盒）。
+    const deckObs = (o: Obstacle): Obstacle => ({ ...o, minY: cy + 1.55, maxY: cy + 1.8 });
     const obs: Obstacle[] = [
       { x: MOUNTAIN_SIGN.x, z: MOUNTAIN_SIGN.z, radius: 0.22, label: '路牌' },
       deckObs({ x: MOUNTAIN_WASHROOM.x, z: MOUNTAIN_WASHROOM.z, radius: 0, hw: 1.75, hl: 1.35, label: '盥洗間' }),
       deckObs({ x: MOUNTAIN_WATER_TAP.x, z: MOUNTAIN_WATER_TAP.z, radius: 0.45, label: '取水龍頭' }),
       deckObs({ x: MOUNTAIN_POWER_POST.x, z: MOUNTAIN_POWER_POST.z, radius: 0.45, label: '電源樁' }),
       // 南側觀景棧道欄杆與長椅
-      deckObs({ x: MOUNTAIN_OVERLOOK.x, z: MOUNTAIN_OVERLOOK.z + 2.2, radius: 0, hw: 6.75, hl: 0.14, label: '觀景台欄杆' }),
+      deckObs({ x: MOUNTAIN_OVERLOOK.x + 0.6, z: MOUNTAIN_OVERLOOK.z + 2.2, radius: 0, hw: 6.1, hl: 0.14, label: '觀景台欄杆' }),
       deckObs({ x: MOUNTAIN_OVERLOOK.x + 6.65, z: MOUNTAIN_OVERLOOK.z, radius: 0, hw: 0.14, hl: 2.3, label: '觀景台欄杆' }),
       deckObs({ x: -58.5, z: -51.7, radius: 0.75, label: '觀景長椅' }),
       deckObs({ x: -51.5, z: -51.7, radius: 0.75, label: '觀景長椅' }),
-      // 平台周邊護欄（只擋橋面上的人車，下層道路淨空）
-      deckObs({ x: -53.4, z: -78.55, radius: 0, hw: 5.2, hl: 0.14, label: '營地護欄' }),
-      deckObs({ x: -32.4, z: -78.55, radius: 0, hw: 6.2, hl: 0.14, label: '營地護欄' }),
-      deckObs({ x: -63.55, z: -64, radius: 0, hw: 0.14, hl: 10.2, label: '營地護欄' }),
-      deckObs({ x: -26.45, z: -64, radius: 0, hw: 0.14, hl: 10.2, label: '營地護欄' }),
-      deckObs({ x: -45, z: -49.45, radius: 0, hw: 14.2, hl: 0.14, label: '營地護欄' }),
+      // 平台周邊護欄（只擋橋面上的人車，下層道路淨空）：
+      // 碰撞盒逐段對齊視覺護欄座標（入口修復前北緣東段碰撞盒
+      // 伸到 x=-26.2、視覺只到 -31.45，車在東北角被隱形牆擋；
+      // 西緣碰撞盒在 x=-63.55 壓下層車道）。車身前子圓到
+      // 護欄線才停，車頭與護欄間隙約 0.16m，不提前 3m。
+      deckObs({ x: -49.9, z: -78.55, radius: 0, hw: 1.7, hl: 0.14, label: '營地護欄' }), // 北緣西段
+      deckObs({ x: -35.03, z: -78.55, radius: 0, hw: 3.58, hl: 0.14, label: '營地護欄' }), // 北緣東段
+      deckObs({ x: -55.88, z: -74.18, radius: 0, hw: 6.12, hl: 0.14, yaw: 0.796, label: '營地護欄' }), // 西北斜切段
+      deckObs({ x: -60.15, z: -62.4, radius: 0, hw: 0.14, hl: 7.4, label: '營地護欄' }), // 西緣
+      deckObs({ x: -26.45, z: -64, radius: 0, hw: 0.14, hl: 9, label: '營地護欄' }), // 東緣
+      deckObs({ x: -43.3, z: -49.45, radius: 0, hw: 11.3, hl: 0.14, label: '營地護欄' }), // 南緣
+      deckObs({ x: -28.07, z: -76.93, radius: 0.35, label: '營地護欄' }), // 東北圓角
+      deckObs({ x: -28.07, z: -51.07, radius: 0.35, label: '營地護欄' }), // 東南圓角
+      deckObs({ x: -58.53, z: -51.07, radius: 0.35, label: '營地護欄' }), // 西南圓角
       // 營火、野餐桌、柴堆、串燈柱、步道燈
       deckObs({ x: -52, z: -64, radius: 1.25, label: '營火石圈' }),
       deckObs({ x: -49.5, z: -59.5, radius: 1.05, label: '野餐桌' }),
       deckObs({ x: -49.5, z: -68.5, radius: 1.05, label: '野餐桌' }),
       deckObs({ x: -49.8, z: -61.3, radius: 0.65, label: '柴堆' }),
-      ...([[-60.5, -70.5], [-48.8, -70.5], [-48.8, -57.8], [-60.5, -57.8]] as const)
+      ...([[-59.9, -69.9], [-48.8, -70.5], [-48.8, -57.8], [-59.9, -57.8]] as const)
         .map(([x, z]) => deckObs({ x, z, radius: 0.22, label: '串燈柱' })),
       ...([[-47.2, -71.2], [-47.2, -67], [-47.2, -61], [-47.2, -55]] as const)
         .map(([x, z]) => deckObs({ x, z, radius: 0.24, label: '步道燈' })),
@@ -672,12 +722,13 @@ export class MountainSystem {
       ...([-55.2, -53.6, -52.0, -50.6] as const)
         .map((z) => deckObs({ x: -34.4, z, radius: 0.24, label: '分流短柱' })),
       deckObs({ x: MOUNTAIN_PARKING_STALLS[3].x, z: MOUNTAIN_PARKING_STALLS[3].z, radius: 0, hw: 2.35, hl: 1.0, label: '停放車輛' }),
-      ...([[-62, -75], [-62, -68], [-62, -61], [-61.5, -54.5], [-60, -77.2], [-55, -77.4], [-63, -57.5], [-28.3, -75.5], [-28.3, -56.5]] as const)
+      ...([[-59.6, -63], [-59.6, -56.5], [-59.9, -54.8], [-49.6, -77.6], [-28.3, -75.5], [-28.3, -56.5]] as const)
         .map(([x, z]) => deckObs({ x, z, radius: 0.95, label: '杉木' })),
     ];
-    // 橋墩碰撞只在橋下高度生效，且墩位已避開下層車道。
-    for (const px of [-61, -53, -45, -38, -29]) {
+    // 橋墩碰撞只在橋下高度生效，墩位與建模同一組（平台內＋避車道）。
+    for (const px of [-58, -53, -45, -38, -29]) {
       for (const pz of [-76, -68, -60, -52]) {
+        if (!isSummitDeck(px, pz)) continue;
         if (getMountainRoadDistance(px, pz) < 5.8) continue;
         obs.push({ x: px, z: pz, radius: 0.62, label: '平台橋墩', minY: 0, maxY: cy - 0.6 });
       }

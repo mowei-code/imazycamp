@@ -22,6 +22,7 @@ export interface HudCallbacks {
   onCycleTime: () => void;
   onToggleDayNight: () => void;
   onCycleWeather: () => void;
+  onToggleFog: () => boolean;
   onToggleRain: () => void;
   onToggleAudio: () => boolean;
   onToggleCarPlayAudio: () => boolean;
@@ -207,6 +208,7 @@ export class CampHUD {
   private btnRainEl: HTMLButtonElement | null;
   private btnTimeEl: HTMLButtonElement;
   private btnWeatherEl: HTMLButtonElement | null;
+  private btnFogEl: HTMLButtonElement | null;
   private btnMenuEl: HTMLButtonElement | null;
   private pauseMenuEl: HTMLElement | null;
   private pauseOpen = false;
@@ -284,6 +286,7 @@ export class CampHUD {
     this.btnRainEl = document.getElementById('btn-rain') as HTMLButtonElement | null;
     this.btnTimeEl = document.getElementById('btn-time') as HTMLButtonElement;
     this.btnWeatherEl = document.getElementById('btn-weather') as HTMLButtonElement | null;
+    this.btnFogEl = document.getElementById('btn-fog') as HTMLButtonElement | null;
     this.btnMenuEl = document.getElementById('btn-menu') as HTMLButtonElement | null;
     this.pauseMenuEl = document.getElementById('pause-menu');
     this.btnPauseEl = document.getElementById('btn-pause') as HTMLButtonElement | null;
@@ -356,6 +359,7 @@ export class CampHUD {
     this.btnRainEl?.addEventListener('click', () => callbacks.onToggleRain());
     this.btnTimeEl.addEventListener('click', () => callbacks.onCycleTime());
     this.btnWeatherEl?.addEventListener('click', () => callbacks.onCycleWeather());
+    this.btnFogEl?.addEventListener('click', () => { const on = callbacks.onToggleFog(); if (this.btnFogEl) setText(this.btnFogEl, on ? '🌫 霧氣：開' : '🌫 霧氣：關'); });
     this.btnAudioEl.addEventListener('click', () => {
       this.syncAudioButtons(callbacks.onToggleAudio(), this.lastMusicMuted);
     });

@@ -179,6 +179,8 @@ export interface AudioDebugInfo {
   oceanGain: number;
   windGain: number;
   rainGain: number;
+  ambientSceneGain: number;
+  ambientSceneTarget: number;
   campfireGuitarActive: boolean;
   campfireGuitarGain: number;
   footstepCount: number;

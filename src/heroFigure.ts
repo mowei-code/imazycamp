@@ -568,6 +568,7 @@ export class HeroFigure {
   private panoStick = new THREE.Group();
   private guitar = new THREE.Group();
   private crossbodyGroup: THREE.Group | null = null;
+  private loadingGender: HeroGender | null = null; // 防啟動雙載（constructor+setGender 競態）
   /** 客廳勾選的露營服飾（出發去車庫前勾選，穿戴顯示）。 */
   private outfit = new Set<string>(['cap', 'backpack']);
   private outfitGroups = new Map<string, THREE.Group[]>();
@@ -592,12 +593,13 @@ export class HeroFigure {
   }
 
   public async setGender(gender: HeroGender): Promise<void> {
-    if (gender === this.gender && this.rig) return;
+    if (gender === this.gender && (this.rig || this.loadingGender === gender)) return;
     this.gender = gender;
     await this.loadGender(gender);
   }
 
   private async loadGender(gender: HeroGender): Promise<void> {
+    this.loadingGender = gender;
     try {
       const rig = await RiggedFigure.load(MODEL[gender], {});
       if (this.gender !== gender) return;
@@ -614,6 +616,8 @@ export class HeroFigure {
       this.applyPose('stand', 0);
     } catch (err) {
       console.error(`[hero] 載入 ${MODEL[gender]} 失敗`, err);
+    } finally {
+      if (this.loadingGender === gender) this.loadingGender = null;
     }
   }
 
@@ -736,9 +740,9 @@ export class HeroFigure {
       t.hip.set(0, 0.1, 0.03);
       t.footL.set(-hipHW - 0.03, -0.44, -0.38);
       t.footR.set(hipHW + 0.03, -0.44, -0.38);
-      t.handL.set(-0.07, 0.4, -0.42);
-      t.handR.set(0.07, 0.4, -0.42);
-      this.cup.position.set(0, 0.44, -0.44);
+      t.handL.set(-0.07, 0.52, -0.42); // 手抬到檯面上，不埋進檯面木板
+      t.handR.set(0.07, 0.52, -0.42);
+      this.cup.position.set(0, 0.55, -0.44); // 杯底落在檯面頂
     } else if (pose === 'shop') {
       const reach = (Math.sin(this.time * 2.4) + 1) / 2;
       t.hip.set(0, hipY, 0);

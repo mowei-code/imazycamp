@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="pillowfort:mobile-ready">
   <title>我要趣露營</title>
+  <!-- 客廳首屏關鍵資源先下載（主角模型＋電視影片），減少進客廳延遲 -->
+  <link rel="preload" href="assets/models/hero_woman.glb" as="fetch" type="model/gltf-binary" crossorigin="anonymous">
+  <link rel="preload" href="assets/models/hero_man.glb" as="fetch" type="model/gltf-binary" crossorigin="anonymous">
+  <link rel="preload" href="assets/video/intro-mailibao.mp4" as="video" type="video/mp4">
   <script>
     // 另一台裝置開啟 CarPlay 遙控頁：網址帶頁面參數時，在遊戲
     // bundle 載入前就先蓋住主頁，避免閃爍主頁；bundle 會接手顯示遙控頁。
@@ -3777,6 +3781,22 @@
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
+  <!-- 載入／卡頓轉圈提示（2026-12-21 Mo：進客廳下載延遲、海岸
+       公路常暫停卡幾秒，不要讓使用者卡著不知道）。bundle 載入前
+       就顯示，CSS 動畫獨立於 JS 主執行緒；遊戲首幀後由 main 隱藏，
+       之後幀間隔過長（下載／編譯卡頓）自動再顯示小徽章。 -->
+  <div id="loading-spinner" role="status" aria-live="polite">
+    <div class="loading-ring"></div>
+    <div id="loading-spinner-text">正在載入露營世界…</div>
+  </div>
+  <style>
+    #loading-spinner{position:fixed;inset:0;z-index:99990;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:rgba(16,20,18,.55);color:#f8f1e3;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;font-size:17px;font-weight:700;pointer-events:none;transition:opacity .3s ease}
+    #loading-spinner.mini{inset:auto;right:18px;bottom:96px;width:auto;padding:10px 14px;border-radius:999px;background:rgba(16,20,18,.72);flex-direction:row;gap:9px;font-size:14px}
+    #loading-spinner.hidden{opacity:0;visibility:hidden}
+    .loading-ring{width:44px;height:44px;border-radius:50%;border:5px solid rgba(248,241,227,.25);border-top-color:#f4b860;animation:loading-spin .8s linear infinite}
+    #loading-spinner.mini .loading-ring{width:22px;height:22px;border-width:3px}
+    @keyframes loading-spin{to{transform:rotate(360deg)}}
+  </style>
 
   <!-- Title Screen Overlay -->
   <div id="title-screen">
@@ -3869,6 +3889,7 @@
       <button id="btn-rain" class="hud-btn hud-btn-quick hud-btn-optional hud-btn-camping" type="button" title="一鍵開關下雨天氣">🌧 切換下雨</button>
       <button id="btn-time" class="hud-btn hud-btn-optional hud-btn-camping" type="button" title="切換完整時段 (T)">🕔 切換時段</button>
       <button id="btn-weather" class="hud-btn hud-btn-optional hud-btn-camping" type="button" title="切換完整天氣 (Y)">🌤 切換天氣</button>
+      <button id="btn-fog" class="hud-btn hud-btn-optional hud-btn-camping" type="button" title="開關霧氣，關閉可看清海岸景觀">🌫 霧氣：開</button>
     </div>
 
     <div class="hud-top">

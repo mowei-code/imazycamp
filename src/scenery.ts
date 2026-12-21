@@ -10,6 +10,7 @@ import {
   MEADOW_CENTER,
   FOREST_CENTER,
 } from './terrain';
+import { applyWindSway } from './vegetation';
 
 // ---------------------------------------------------------------------------
 // New scenery (2026-12-11, for the drone's 360° / tilt camera):
@@ -475,9 +476,11 @@ export class ScenerySystem {
     const stemGeo = new THREE.CylinderGeometry(0.015, 0.02, 0.42, 5);
     stemGeo.translate(0, 0.21, 0);
     const stemMat = new THREE.MeshStandardMaterial({ color: '#4d7a36', roughness: 0.88 });
+    applyWindSway(stemMat, 0.42, 0.035);
     const stemInst = new THREE.InstancedMesh(stemGeo, stemMat, flowerCount);
     const headGeo = new THREE.IcosahedronGeometry(0.085, 0);
     const headMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
+    applyWindSway(headMat, 0.12, 0.035);
     const headInst = new THREE.InstancedMesh(headGeo, headMat, flowerCount);
     const dummy = new THREE.Object3D();
     const flowerCol = new THREE.Color();
@@ -512,6 +515,7 @@ export class ScenerySystem {
     const tuftGeo = new THREE.ConeGeometry(0.16, 0.52, 5);
     tuftGeo.translate(0, 0.24, 0);
     const tuftMat = new THREE.MeshStandardMaterial({ color: '#4d7a36', roughness: 0.88 });
+    applyWindSway(tuftMat, 0.5, 0.045);
     const meadowTufts = new THREE.InstancedMesh(tuftGeo, tuftMat, 150);
     for (let i = 0; i < 150; i++) {
       const a = rng() * Math.PI * 2;

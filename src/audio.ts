@@ -1,6 +1,7 @@
 import { Howl, Howler } from 'howler';
 import type { AudioDebugInfo, SurfaceType } from './types';
 import { radioPlayer } from './radio';
+import { AuthoritativeAudioClock, type AuthoritativeAudioSample } from './carplayAudioClock';
 
 export interface GuitarChord {
   name: string;
@@ -105,6 +106,14 @@ export class CampAudio {
   private carplayTrackIdx = 2; // 預設氛圍曲，選主題曲才切換背景音樂
   private carplayRepeat: 'list' | 'single' | 'shuffle' = 'list';
   private carplayElapsed = 0;
+  // 主題曲歌詞時間以 html5 node 的 currentTime 為唯一真相（見
+  // carplayAudioClock.ts）：未真正起播／凍結時不前進，seek 未落點時
+  // 凍結在目標，不再用遊戲 dt 累積後偶爾校正。
+  private readonly themeClock = new AuthoritativeAudioClock();
+  private themeSoundIds: (number | null)[] = [null, null];
+  private pendingThemeEnd: { idx: number; atMs: number } | null = null;
+  private lastThemeEndHandledAtMs = -Infinity;
+  private themeClockRefreshing = false;
   private birdTimer = 0.6;
   // 六首氛圍曲目的真實混音表：bgm/ocean 為 Howl 比例，rain/fire/birds/wind
   // 直接推程序化環境音匯流排，切曲目真的改變聽到的聲音。
@@ -135,6 +144,11 @@ export class CampAudio {
   private lastOceanGain = 0;
   private lastWindGain = 0;
   private lastRainGain = 0;
+  // 場景環境聲閘門（2026-12-21 Mo）：遊戲從客廳開始，室內不應聽到
+  // 海浪／海風背景聲；出門到戶外才淡入。與背景開關、CarPlay 開關、
+  // 客廳電視聲音各自獨立——場景只決定環境聲是否屬於目前空間。
+  private ambientSceneTarget = 0;
+  private ambientSceneGain = 0;
 
   constructor() {
     // 單一音源（2026-12-14 網路收音機/Podcast）：串流開始播就暫停 CarPlay
@@ -216,9 +230,24 @@ export class CampAudio {
       new Howl({ src: ['assets/audio/theme_sunset_bike.mp3'], loop: false, volume: 0, preload: true, html5: true }),
       new Howl({ src: ['assets/audio/theme_kata_car.mp3'], loop: false, volume: 0, preload: true, html5: true }),
     ];
+    this.themeHowls.forEach((h, idx) => {
+      if (!h) return;
+      h.on('end', () => {
+        // Howler 在 end 回呼後還會 stop 該 sound；不在回呼內直接切歌，
+        // 先排入 pending，下一幀／下一個 macrotask 再以權威時鐘處理，
+        // 避免單曲重播被 Howler 的 stop 取消。
+        if (idx !== this.carplayTrackIdx || !this.intendedThemePlaying(idx)) return;
+        if (performance.now() - this.lastThemeEndHandledAtMs < 1200 && this.themeClock.time(performance.now()) < 3) return;
+        this.pendingThemeEnd = { idx, atMs: performance.now() };
+        window.setTimeout(() => this.refreshThemeClock(), 0);
+      });
+    });
     Howler.mute(false); // 音量分開控制，不用全域靜音誤關另一邊
     this.bgmHowl.play();
     this.oceanHowl.play();
+    // 解鎖前已選主題曲／seek：先把 node 定位到時鐘目標再起播，
+    // 不讓新 node 從 0 播而歌詞停在 seek 目標。
+    if (this.isThemeTrack()) this.seekThemeNode(this.carplayTrackIdx, this.carplayElapsed);
     // 收音機/Podcast 已在播時才解鎖音訊：音樂保持暫停，不疊音。
     if (radioPlayer.isActive()) this.carplayPlaying = false;
     this.syncThemePlayback();
@@ -605,31 +634,182 @@ export class CampAudio {
 
   private isThemeTrack(): boolean { return this.carplayTrackIdx < 2; }
 
+  /** UI 意圖是否要播這首主題曲；node 是否真在播由權威時鐘取樣判定。 */
+  private intendedThemePlaying(idx = this.carplayTrackIdx): boolean {
+    return idx < 2 && idx === this.carplayTrackIdx && this.carplayPlaying && !this.musicMuted && !radioPlayer.isActive();
+  }
+
+  /**
+   * 讀 Howler html5 sound 的底層 node。Howl.playing() 只看 Howler 內部
+   * _paused，iPad 上 node 被系統暫停／緩衝時仍回報 true；卡拉 OK 必須
+   * 看 node.currentTime／paused／readyState／seeking。
+   */
+  private themeNodeState(idx: number): {
+    node: HTMLAudioElement;
+    soundId: number | null;
+    sample: AuthoritativeAudioSample;
+  } | null {
+    const h = this.themeHowls[idx];
+    if (!h) return null;
+    const sounds = (h as unknown as {
+      _sounds?: { _id?: number; _node?: HTMLAudioElement; _paused?: boolean; _ended?: boolean }[];
+    })._sounds;
+    if (!sounds?.length) return null;
+    const sound =
+      sounds.find((s) => s._node && !s._paused && !s._ended) ??
+      sounds.find((s) => s._node && !s._ended) ??
+      sounds.find((s) => s._node);
+    const node = sound?._node;
+    if (!sound || !node || typeof node.currentTime !== 'number') return null;
+    if (typeof sound._id === 'number') this.themeSoundIds[idx] = sound._id;
+    return {
+      node,
+      soundId: typeof sound._id === 'number' ? sound._id : null,
+      sample: {
+        currentTime: node.currentTime,
+        paused: node.paused,
+        ended: node.ended,
+        readyState: node.readyState,
+        seeking: node.seeking,
+        playbackRate: node.playbackRate,
+        duration: node.duration,
+      },
+    };
+  }
+
+  private themeDurationSec(idx = this.carplayTrackIdx): number {
+    const nodeDuration = this.themeNodeState(idx)?.sample.duration;
+    if (typeof nodeDuration === 'number' && Number.isFinite(nodeDuration) && nodeDuration > 0) return nodeDuration;
+    const howlDuration = this.themeHowls[idx]?.duration() ?? 0;
+    if (howlDuration > 0) return howlDuration;
+    return CampAudio.CARPLAY_MIX[idx].duration;
+  }
+
+  private seekThemeNode(idx: number, targetSec: number): void {
+    const h = this.themeHowls[idx];
+    if (!h) return;
+    const soundId = this.themeNodeState(idx)?.soundId ?? this.themeSoundIds[idx];
+    if (typeof soundId === 'number') h.seek(targetSec, soundId);
+    else h.seek(targetSec);
+  }
+
+  /**
+   * 以 node 取樣刷新主題曲時間；自然播畢也在這裡依 repeat 規則推進。
+   * getCarPlayMusicState 與 updateAmbient 都呼叫，幀率低或 dt 被截斷
+   * 都不影響對齊，因為時間來自 node 而非幀累積。
+   */
+  private refreshThemeClock(nowMs = performance.now()): number {
+    if (!this.isThemeTrack() || this.themeClockRefreshing) return this.carplayElapsed;
+    this.themeClockRefreshing = true;
+    try {
+      const idx = this.carplayTrackIdx;
+      const intended = this.intendedThemePlaying(idx);
+      const state = this.themeNodeState(idx);
+      const duration = this.themeDurationSec(idx);
+
+      if (this.pendingThemeEnd) {
+        const pending = this.pendingThemeEnd;
+        this.pendingThemeEnd = null;
+        if (pending.idx === idx && intended) {
+          this.lastThemeEndHandledAtMs = nowMs;
+          this.advanceAfterThemeEnd(nowMs);
+          return this.carplayElapsed;
+        }
+      }
+
+      const sample = state?.sample ?? null;
+      const endedAtNode =
+        intended &&
+        sample !== null &&
+        this.themeClock.pendingTargetSec === null &&
+        ((sample.ended && sample.currentTime >= duration - 1) ||
+          // Howler 播畢後會把 node.currentTime 重置為 0 並暫停；
+          // 若 onend 漏接，用「曾前進到接近結尾後被重置」判定播畢。
+          (sample.paused &&
+            sample.currentTime <= 0.05 &&
+            this.themeClock.hasAdvanced &&
+            (this.themeClock.lastMediaTimeSec ?? 0) > duration - 2.5));
+      if (endedAtNode) {
+        this.lastThemeEndHandledAtMs = nowMs;
+        this.advanceAfterThemeEnd(nowMs);
+        return this.carplayElapsed;
+      }
+
+      this.carplayElapsed = this.themeClock.observe(sample, intended, nowMs);
+      return this.carplayElapsed;
+    } finally {
+      this.themeClockRefreshing = false;
+    }
+  }
+
+  private advanceAfterThemeEnd(nowMs: number): void {
+    if (this.carplayRepeat === 'single') {
+      const idx = this.carplayTrackIdx;
+      const from = this.themeNodeState(idx)?.sample.currentTime ?? this.carplayElapsed;
+      this.carplayElapsed = 0;
+      this.themeClock.reset(0, nowMs, from, this.themeDurationSec(idx));
+      this.seekThemeNode(idx, 0);
+      this.syncThemePlayback();
+      this.applyCarPlayMusicVolumes();
+      return;
+    }
+    this.stepCarPlayTrack(1);
+  }
+
   /** 單一音源：主題曲播放時背景 BGM 切換成主題曲，常駐開關控制同一播放。 */
   private syncThemePlayback(): void {
     this.themeHowls.forEach((h, i) => {
       if (!h) return;
-      const shouldPlay = this.isThemeTrack() && i === this.carplayTrackIdx && this.carplayPlaying && !this.musicMuted;
-      if (shouldPlay && !h.playing()) h.play();
+      const shouldPlay = this.intendedThemePlaying(i);
+      if (shouldPlay && !h.playing()) {
+        const id = h.play();
+        if (typeof id === 'number') this.themeSoundIds[i] = id;
+      } else if (shouldPlay && h.playing()) {
+        // Howler 認為在播、node 卻被系統暫停：已真正播過且資料就緒時
+        // 直接續播 node。起播延遲期間不搶播，避免 Howler canplaythrough
+        // 後又把 currentTime 拉回 seek 點重播一小段。
+        const state = this.themeNodeState(i);
+        if (
+          state &&
+          state.node.paused &&
+          !state.node.ended &&
+          !state.node.seeking &&
+          state.node.readyState >= 3 &&
+          this.themeClock.hasAdvanced &&
+          this.themeClock.pendingTargetSec === null
+        ) {
+          void state.node.play().catch(() => { /* 手勢解鎖時會再試 */ });
+        }
+      }
       if (!shouldPlay && h.playing()) h.pause();
     });
+    // 暫停／靜音／切走後立刻以 node 位置凍結歌詞，不等下一幀。
+    if (this.isThemeTrack() && !this.intendedThemePlaying()) this.refreshThemeClock();
   }
 
-  public getMusicSourceDebug(): { trackIdx: number; themePlaying: boolean; themeVolume: number; bgmVolume: number; oceanVolume: number; elapsedSec: number; bgmPlaying: boolean; oceanPlaying: boolean; howlerState: string; muted: boolean; ambientMuted: boolean; playing: boolean } {
+  public getMusicSourceDebug(): { trackIdx: number; themePlaying: boolean; themeVolume: number; bgmVolume: number; oceanVolume: number; elapsedSec: number; bgmPlaying: boolean; oceanPlaying: boolean; howlerState: string; muted: boolean; ambientMuted: boolean; playing: boolean; themeNodeTimeSec: number | null; themeNodePaused: boolean | null; themeNodeReadyState: number | null; themeNodeSeeking: boolean | null; themeClockRunning: boolean; themePendingSeekSec: number | null } {
+    if (this.isThemeTrack()) this.refreshThemeClock();
     const th = this.isThemeTrack() ? this.themeHowls[this.carplayTrackIdx] : null;
+    const node = this.isThemeTrack() ? this.themeNodeState(this.carplayTrackIdx)?.sample ?? null : null;
     return {
       trackIdx: this.carplayTrackIdx,
       themePlaying: !!th?.playing(),
       themeVolume: th ? Number(th.volume().toFixed(3)) : 0,
       bgmVolume: this.bgmHowl ? Number(this.bgmHowl.volume().toFixed(3)) : 0,
       oceanVolume: this.oceanHowl ? Number(this.oceanHowl.volume().toFixed(3)) : 0,
-      elapsedSec: Number(this.carplayElapsed.toFixed(1)),
+      elapsedSec: Number(this.carplayElapsed.toFixed(3)),
       bgmPlaying: !!this.bgmHowl?.playing(),
       oceanPlaying: !!this.oceanHowl?.playing(),
       howlerState: Howler.ctx ? Howler.ctx.state : 'none',
       muted: this.musicMuted,
       ambientMuted: this.muted,
       playing: this.carplayPlaying,
+      themeNodeTimeSec: node ? Number(node.currentTime.toFixed(3)) : null,
+      themeNodePaused: node ? node.paused : null,
+      themeNodeReadyState: node ? node.readyState : null,
+      themeNodeSeeking: node ? node.seeking : null,
+      themeClockRunning: this.themeClock.running,
+      themePendingSeekSec: this.themeClock.pendingTargetSec,
     };
   }
 
@@ -644,12 +824,12 @@ export class CampAudio {
     durationSec: number;
     muted: boolean;
   } {
-    const duration = CampAudio.CARPLAY_MIX[this.carplayTrackIdx].duration;
-    if (this.isThemeTrack()) {
-      const h = this.themeHowls[this.carplayTrackIdx];
-      const pos = h ? h.seek() : 0;
-      if (typeof pos === 'number' && pos > 0) this.carplayElapsed = pos;
-    }
+    // 主題曲 elapsed 每次讀取都以 html5 node 取樣刷新：起播延遲、凍結、
+    // 低幀率 dt 截斷、暫停續播延遲都不會讓歌詞自行跑偏。
+    if (this.isThemeTrack()) this.refreshThemeClock();
+    const duration = this.isThemeTrack()
+      ? this.themeDurationSec()
+      : CampAudio.CARPLAY_MIX[this.carplayTrackIdx].duration;
     return {
       playing: this.carplayPlaying,
       mode: this.carplayMode,
@@ -667,12 +847,25 @@ export class CampAudio {
     this.musicMuted = false; radioPlayer.setMuted(false);
     radioPlayer.stop(); // 切回音樂：停掉收音機/Podcast 串流（單一音源）
     const n = CampAudio.CARPLAY_MIX.length;
-    this.carplayTrackIdx = ((idx % n) + n) % n;
+    const nextIdx = ((idx % n) + n) % n;
+    const nowMs = performance.now();
+    // 先記下新曲 node 的舊位置：切歌後時鐘以此辨認 seek 未落點的舊回報。
+    const nextNodeFrom = nextIdx < 2 ? this.themeNodeState(nextIdx)?.sample.currentTime ?? 0 : 0;
+    this.carplayTrackIdx = nextIdx;
     this.carplayElapsed = 0;
+    this.pendingThemeEnd = null;
+    if (this.isThemeTrack()) {
+      this.themeClock.reset(0, nowMs, nextNodeFrom, this.themeDurationSec(nextIdx));
+    }
     this.carplayPlaying = true;
-    this.unlock();
-    this.applyTrackToBgm();
-    this.ensureMusicPlayback();
+    if (this.started) {
+      // 先 seek 到 0 再起播。舊順序先 unlock/ensure 起播新曲，
+      // 可能先播出上次暫停位置，再被 seek 拉回開頭。
+      this.applyTrackToBgm();
+      this.ensureMusicPlayback();
+    } else {
+      this.unlock();
+    }
     this.applyCarPlayMusicVolumes();
     return this.carplayTrackIdx;
   }
@@ -684,13 +877,22 @@ export class CampAudio {
   }
 
   public seekCarPlay(frac: number): void {
-    const duration = CampAudio.CARPLAY_MIX[this.carplayTrackIdx].duration;
-    this.carplayElapsed = clamp(frac, 0, 1) * duration;
     if (this.isThemeTrack()) {
-      const h = this.themeHowls[this.carplayTrackIdx];
-      if (h) { h.seek(this.carplayElapsed); this.syncThemePlayback(); }
+      const idx = this.carplayTrackIdx;
+      const duration = this.themeDurationSec(idx);
+      const target = Math.min(clamp(frac, 0, 1) * duration, Math.max(0, duration - 0.05));
+      const from = this.themeNodeState(idx)?.sample.currentTime ?? this.carplayElapsed;
+      this.pendingThemeEnd = null;
+      this.carplayElapsed = target;
+      // 時鐘先凍結在目標；node 落點前回報的舊位置一律忽略。
+      // 暫停／靜音中 seek 也一樣，續播後等 currentTime 真正前進才跑歌詞。
+      this.themeClock.seek(target, performance.now(), from, duration);
+      this.seekThemeNode(idx, target);
+      this.syncThemePlayback();
       return;
     }
+    const duration = CampAudio.CARPLAY_MIX[this.carplayTrackIdx].duration;
+    this.carplayElapsed = clamp(frac, 0, 1) * duration;
     if (this.bgmHowl) {
       const dur = this.bgmHowl.duration();
       if (dur > 0) this.bgmHowl.seek(clamp(frac, 0, 1) * dur);
@@ -699,8 +901,7 @@ export class CampAudio {
 
   private applyTrackToBgm(): void {
     if (this.isThemeTrack()) {
-      const h = this.themeHowls[this.carplayTrackIdx];
-      if (h) h.seek(0);
+      this.seekThemeNode(this.carplayTrackIdx, 0);
       this.syncThemePlayback();
       return;
     }
@@ -764,7 +965,7 @@ export class CampAudio {
     });
     if (this.oceanHowl) {
       const proximity = 0.35 + this.lastOceanProximity * 0.65;
-      this.oceanHowl.volume(this.muted ? 0 : 0.65 * 0.3 * Math.max(oceanFactor, 0.3) * proximity); // 海浪屬背景聲，獨立於 CarPlay 開關
+      this.oceanHowl.volume(this.muted ? 0 : 0.65 * 0.3 * Math.max(oceanFactor, 0.3) * proximity * this.ambientSceneGain); // 海浪屬背景聲，獨立於 CarPlay 開關；室內場景閘門為 0
     }
   }
 
@@ -811,6 +1012,8 @@ export class CampAudio {
       oceanGain: Number(this.lastOceanGain.toFixed(3)),
       windGain: Number(this.lastWindGain.toFixed(3)),
       rainGain: Number(this.lastRainGain.toFixed(3)),
+      ambientSceneGain: Number(this.ambientSceneGain.toFixed(3)),
+      ambientSceneTarget: this.ambientSceneTarget,
       campfireGuitarActive: this.campGuitarActive,
       campfireGuitarGain: Number(this.campGuitarLevel.toFixed(3)),
       footstepCount: this.footstepCount,
@@ -831,9 +1034,21 @@ export class CampAudio {
     weatherWindBoost = 0,
     isSheltered = false,
     nightFactor = 0,
-    isActivelyPlayingGuitar = false
+    isActivelyPlayingGuitar = false,
+    ambientSceneTarget = 1,
+    engineOn = true
   ): void {
     this.ambientTime += dt;
+    // 室內（客廳／車庫／商店／車廂／帳篷）目標 0，戶外目標 1。
+    // 出門淡入約 2 秒、回室內淡出較快，避免開門瞬間海浪聲爆出來，
+    // 也避免回客廳後還拖著戶外背景聲。背景開關本身不被場景改寫。
+    this.ambientSceneTarget = clamp(ambientSceneTarget, 0, 1);
+    const sceneTau = this.ambientSceneTarget > this.ambientSceneGain ? 0.65 : 0.28;
+    this.ambientSceneGain +=
+      (this.ambientSceneTarget - this.ambientSceneGain) * (1 - Math.exp(-Math.max(0, dt) / sceneTau));
+    if (Math.abs(this.ambientSceneTarget - this.ambientSceneGain) < 0.001) {
+      this.ambientSceneGain = this.ambientSceneTarget;
+    }
     this.lastDistToOcean = Math.max(0, distToOcean);
 
     // Smooth perceptual distance attenuation from shoreline (0m) -> upper beach (~20m) -> road (~35m) -> deep forest (~85m)
@@ -867,10 +1082,12 @@ export class CampAudio {
     const cabinFactor = isDriving || isSheltered ? 0.76 : 1.0;
 
     // Compute target bus levels (tracked even before unlock for deterministic telemetry)
-    // CarPlay 曲目進度與自動換曲（單曲循環重播、清單循環下一首、隨機跳曲）
+    // CarPlay 主題曲進度只由 html5 node 權威時鐘推進（播畢也在此換曲）；
+    // 氛圍曲無歌詞，維持原 dt 累積與自動換曲。
+    if (this.isThemeTrack()) this.refreshThemeClock();
     const trackMix = CampAudio.CARPLAY_MIX[this.carplayTrackIdx];
     const musicOn = this.carplayPlaying && !this.musicMuted;
-    if (musicOn) {
+    if (musicOn && !this.isThemeTrack()) {
       this.carplayElapsed += dt;
       if (this.carplayElapsed >= trackMix.duration) {
         if (this.carplayRepeat === 'single') {
@@ -881,16 +1098,19 @@ export class CampAudio {
         }
       }
     }
+    // 環境海浪／海風／雨聲都乘場景閘門；CarPlay 的 BGM、主題曲、
+    // 電台與 Podcast 不走這裡，因此室內不會被場景誤關。
     const oceanGainTarget =
-      (0.03 + Math.pow(oceanProximity, 1.25) * 0.52) * cabinFactor +
-      (musicOn ? trackMix.ocean * this.carplayVolume * 0.16 : 0);
+      ((0.03 + Math.pow(oceanProximity, 1.25) * 0.52) * cabinFactor +
+        (musicOn ? trackMix.ocean * this.carplayVolume * 0.16 : 0)) *
+      this.ambientSceneGain;
     const windGainTarget =
       (0.14 + windIntensity * 0.22) * (isDriving || isSheltered ? 0.8 : 1.0) *
-      (musicOn ? trackMix.wind : 1);
+      (musicOn ? trackMix.wind : 1) * this.ambientSceneGain;
     const rainGainTarget = Math.max(
       clamp(rainIntensity, 0, 1) * (isDriving || isSheltered ? 0.13 : 0.22),
       musicOn ? trackMix.rain * this.carplayVolume * 0.2 : 0
-    );
+    ) * this.ambientSceneGain;
     this.lastOceanGain = oceanGainTarget;
     this.lastWindGain = windGainTarget;
     this.lastRainGain = rainGainTarget;
@@ -983,7 +1203,7 @@ export class CampAudio {
 
     // Engine hum
     if (this.engineGain && this.engineOsc1 && this.engineOsc2) {
-      const targetVol = isDriving ? 0.065 + Math.min(1, speedKmh / 45) * 0.085 : 0.0;
+      const targetVol = !engineOn ? 0.0 : isDriving ? 0.065 + Math.min(1, speedKmh / 45) * 0.085 : 0.035; // 怠速聲
       const baseFreq = 44 + Math.min(1, speedKmh / 50) * 58;
       this.engineGain.gain.setTargetAtTime(targetVol, now, 0.08);
       this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.08);

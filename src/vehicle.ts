@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Obstacle, TurnSignalMode } from './types';
 import { resolveObstacles } from './collision';
+import { MailibaoDoll } from './mailibao';
 import { getConnectorProgress, CONNECTOR_LENGTH, getMountainRoadDistance, getShoreZ, getSurfaceHeight, getTerrainNormal, WORLD_HALF } from './terrain';
 
 export interface VehicleInput {
@@ -20,7 +21,8 @@ export type DashboardAction =
   | 'signal_right'
   | 'signal_hazard'
   | 'handbrake'
-  | 'autopilot';
+  | 'autopilot'
+  | 'mailibao';
 
 export type CarPlayPage = 'home' | 'nav' | 'music' | 'control' | 'autopilot';
 
@@ -72,6 +74,7 @@ export class CampervanController {
   public orbitYaw = 0;
   public orbitPitch = 0;
   public headlightsOn = false;
+  public engineOn = false;
   /** 前擋兩個雨刷（2026-12-15 Mo）：CarPlay 車控開關，雨天刷動。 */
   public wipersOn = false;
   private wiperPivots: THREE.Group[] = [];
@@ -105,6 +108,7 @@ export class CampervanController {
   private clusterGroup = new THREE.Group();
   private carplayGroup = new THREE.Group();
   private handbrakeGroup = new THREE.Group();
+  public mailibao = new MailibaoDoll();
   public autopilotOn = false;
   private handbrakeLever = new THREE.Group();
   private handbrakeLampMat: THREE.MeshStandardMaterial | null = null;
@@ -1557,6 +1561,7 @@ export class CampervanController {
     this.root.add(this.handbrakeGroup);
     this.syncHandbrakeLever();
 
+    this.root.add(this.mailibao.group);
     this.drawCluster();
     this.drawCarPlay();
   }
@@ -1655,6 +1660,7 @@ export class CampervanController {
       handbrake: this.brakeTestOn
         ? '手煞車拉把 • 點一下放下手煞車（B 鍵也可以）'
         : '手煞車拉把 • 點一下拉起手煞車（B 鍵也可以）',
+      mailibao: '🧸 麥力寶 • 點一下叫醒她，問路線／停車／購物／營地／CarPlay',
       autopilot: this.autopilotOn
         ? '🤖 自動駕駛中 • 點一下開 CarPlay 路線地圖，可繼續／取消（P 鍵也可以）'
         : '🤖 自動駕駛按鈕 • 點一下開 CarPlay 地圖設定路線（P 鍵也可以）',
@@ -1666,6 +1672,7 @@ export class CampervanController {
   public hitTestDashboard(
     raycaster: THREE.Raycaster
   ): { kind: DashboardAction; uv?: { x: number; y: number } } | null {
+    if (this.mailibao.hitTest(raycaster)) return { kind: 'mailibao' };
     for (const group of [this.clusterGroup, this.carplayGroup, this.handbrakeGroup]) {
       group.updateMatrixWorld(true);
       const hits = raycaster.intersectObject(group, true);
@@ -2040,17 +2047,18 @@ export class CampervanController {
       ['💡 大燈', this.headlightsOn, '#ffd76a'],
       ['⚠ 雙閃', this.turnSignal === 'hazard', '#ffb020'],
       ['🅿 手煞車', this.brakeTestOn, '#ff7a6e'],
+      ['🔑 引擎', this.engineOn, '#4ade80'],
     ];
     chips.forEach(([label, on, color], i) => {
-      const x = 20 + i * 150;
+      const x = 14 + i * 116;
       ctx.fillStyle = on ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.05)';
       ctx.beginPath();
-      ctx.roundRect(x, 256, 138, 38, 12);
+      ctx.roundRect(x, 256, 108, 38, 12);
       ctx.fill();
       ctx.fillStyle = on ? color : '#7f8b99';
       ctx.font = 'bold 21px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(label, x + 69, 282);
+      ctx.fillText(label, x + 54, 282);
       ctx.textAlign = 'left';
     });
 
@@ -2274,73 +2282,83 @@ export class CampervanController {
     // Forward vector for local -Z rotated by yaw around Y: (-sin(yaw), 0, -cos(yaw))
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
-    let nextX = this.x + fwdX * this.speed * dt;
-    let nextZ = this.z + fwdZ * this.speed * dt;
+    // 禁止穿透（2026-12-21 Mo）：公路高速一幀可走 0.8m，移動切成
+    // ≤0.18m 子步逐步碰撞，薄護欄／交通車／路標都不會被跳過去。
+    this.lastCollisionLabel = null;
+    let hitThisFrame = false;
+    const moveSteps = Math.min(12, Math.max(1, Math.ceil((Math.abs(this.speed) * dt) / 0.18)));
+    const h = dt / moveSteps;
+    for (let step = 0; step < moveSteps; step++) {
+        let nextX = this.x + fwdX * this.speed * h;
+        let nextZ = this.z + fwdZ * this.speed * h;
 
-    // World bounds & shallow shoreline limit (can park right on the golden sand, not deep ocean!)
-    // 營地聯絡小路走廊（2026-12-14 Mo）：公路南端西彎、x≈140 北上、
-    // 匯入海岸路全程可開；走廊外由護欄/木欄碰撞擋住滑開，這裡再加
-    // 一道橫向夾制當最後防線，車不能開進走廊外的虛空或穿模。
-    const connNext = getConnectorProgress(nextX, nextZ);
-    const connNow = getConnectorProgress(this.x, this.z);
-    if (connNext.dist < 9 || connNow.dist < 9) {
-      if (
-        connNext.arc > 40 && connNext.arc < CONNECTOR_LENGTH - 14 &&
-        connNext.dist > 6.4 && connNext.dist < 12
-      ) {
-        const pull = (connNext.dist - 6.4) / connNext.dist;
-        nextX += (connNext.px - nextX) * pull;
-        nextZ += (connNext.pz - nextZ) * pull;
-        this.boundaryHits++;
-        this.speed *= 0.92;
-      }
-      // 匯入段（arc 接近終點）放行西行海岸路，不能用走廊下限夾死
-      if (connNext.arc > 40 && connNext.arc < CONNECTOR_LENGTH - 20) {
-        nextX = THREE.MathUtils.clamp(nextX, 82, 218);
-        nextZ = THREE.MathUtils.clamp(nextZ, -1524, 16);
+      // World bounds & shallow shoreline limit (can park right on the golden sand, not deep ocean!)
+      // 營地聯絡小路走廊（2026-12-14 Mo）：公路南端西彎、x≈140 北上、
+      // 匯入海岸路全程可開；走廊外由護欄/木欄碰撞擋住滑開，這裡再加
+      // 一道橫向夾制當最後防線，車不能開進走廊外的虛空或穿模。
+      const connNext = getConnectorProgress(nextX, nextZ);
+      const connNow = getConnectorProgress(this.x, this.z);
+      if (connNext.dist < 9 || connNow.dist < 9) {
+        if (
+          connNext.arc > 40 && connNext.arc < CONNECTOR_LENGTH - 14 &&
+          connNext.dist > 6.4 && connNext.dist < 12
+        ) {
+          const pull = (connNext.dist - 6.4) / connNext.dist;
+          nextX += (connNext.px - nextX) * pull;
+          nextZ += (connNext.pz - nextZ) * pull;
+          this.boundaryHits++;
+          this.speed *= 0.92;
+        }
+        // 匯入段（arc 接近終點）放行西行海岸路，不能用走廊下限夾死
+        if (connNext.arc > 40 && connNext.arc < CONNECTOR_LENGTH - 20) {
+          nextX = THREE.MathUtils.clamp(nextX, 82, 218);
+          nextZ = THREE.MathUtils.clamp(nextZ, -1524, 16);
+        } else {
+          nextX = THREE.MathUtils.clamp(nextX, 20, 218);
+          nextZ = THREE.MathUtils.clamp(nextZ, -1524, 28);
+        }
+      } else if (this.x > 150) {
+        // 第一階段旅程區域（車庫／公路）：邊界由 main 的流程邏輯再收緊
+        nextX = THREE.MathUtils.clamp(nextX, 160, 240);
+        nextZ = THREE.MathUtils.clamp(nextZ, -1560, 30);
       } else {
-        nextX = THREE.MathUtils.clamp(nextX, 20, 218);
-        nextZ = THREE.MathUtils.clamp(nextZ, -1524, 28);
+        nextX = THREE.MathUtils.clamp(nextX, -WORLD_HALF + 8, WORLD_HALF - 8);
+        nextZ = THREE.MathUtils.clamp(nextZ, -WORLD_HALF + 10, getShoreZ(nextX) - 2.6);
       }
-    } else if (this.x > 150) {
-      // 第一階段旅程區域（車庫／公路）：邊界由 main 的流程邏輯再收緊
-      nextX = THREE.MathUtils.clamp(nextX, 160, 240);
-      nextZ = THREE.MathUtils.clamp(nextZ, -1560, 30);
-    } else {
-      nextX = THREE.MathUtils.clamp(nextX, -WORLD_HALF + 8, WORLD_HALF - 8);
-      nextZ = THREE.MathUtils.clamp(nextZ, -WORLD_HALF + 10, getShoreZ(nextX) - 2.6);
-    }
 
-    // 全域碰撞（2026-12-14）：車身用前/中/後三個子圓（半寬 1.02m）
-    // 對全部障礙（樹、路燈桿、建築、吧台、護欄、路標…）解析，
-    // 車頭車尾車角都不能穿進物件；撞到減速停住、可沿牆滑開。
-    {
-      this.lastCollisionLabel = null; // 每幀重置，碰撞狀態即時
-      const fwdOff = [-1.78, 0, 1.78];
-      let hitAny = false;
-      for (let pass = 0; pass < 2; pass++) {
-        for (const off of fwdOff) {
-          const cx = nextX + fwdX * -off;
-          const cz = nextZ + fwdZ * -off;
-          const res = resolveObstacles(cx, cz, 1.02, obstacles, getSurfaceHeight(nextX, nextZ, this.y));
-          if (res.hit) {
-            hitAny = true;
-            this.lastCollisionAt = { x: nextX, z: nextZ, label: res.label };
-            nextX += res.x - cx;
-            nextZ += res.z - cz;
+      // 全域碰撞（2026-12-14）：車身用前/中/後三個子圓（半寬 1.02m）
+      // 對全部障礙（樹、路燈桿、建築、吧台、護欄、路標…）解析，
+      // 車頭車尾車角都不能穿進物件；撞到減速停住、可沿牆滑開。
+      {
+        const fwdOff = [-1.78, 0, 1.78];
+        let hitAny = false;
+        for (let pass = 0; pass < 2; pass++) {
+          for (const off of fwdOff) {
+            const cx = nextX + fwdX * -off;
+            const cz = nextZ + fwdZ * -off;
+            const res = resolveObstacles(cx, cz, 1.02, obstacles, getSurfaceHeight(nextX, nextZ, this.y));
+            if (res.hit) {
+              hitAny = true;
+              this.lastCollisionAt = { x: nextX, z: nextZ, label: res.label };
+              nextX += res.x - cx;
+              nextZ += res.z - cz;
+            }
           }
         }
+        if (hitAny) {
+          this.collisionFrames++;
+          this.lastCollisionLabel = this.lastCollisionAt?.label ?? '障礙物';
+          this.speed *= 0.32;
+          if (Math.abs(this.speed) < 0.22) this.speed = 0;
+        }
       }
-      if (hitAny) {
-        this.collisionFrames++;
-        this.lastCollisionLabel = this.lastCollisionAt?.label ?? '障礙物';
-        this.speed *= 0.32;
-        if (Math.abs(this.speed) < 0.22) this.speed = 0;
-      }
-    }
 
-    this.x = nextX;
-    this.z = nextZ;
+      this.x = nextX;
+      this.z = nextZ;
+      if (this.speed === 0) break;
+    }
+    if (hitThisFrame) this.collisionFrames++;
+
     this.y = getSurfaceHeight(this.x, this.z, this.y);
 
     // Animate steering wheel & wheels
@@ -2361,6 +2379,7 @@ export class CampervanController {
       fw.rotation.y = this.steerAngle * 0.72;
     }
 
+    this.mailibao.update(dt);
     // 前門開關動畫（停車／開車／任何模式都跑，門不會卡在半開）
     this.updateFrontDoors(dt);
 

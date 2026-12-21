@@ -14,6 +14,9 @@ import { setTouchGamepadForMode } from './platform';
 import { createTerrain, getLocationName, getRoadCenterZ, getShoreZ, getSurfaceHeight, getSurfaceType, getTerrainHeight, getMountainRoadDistanceAndT, getMountainRoadProgress, getMountainLanePoint, getMountainRoadHeightAtArc, getMountainRoadPointAtArc, getConnectorProgress, getConnectorLanePoint, connectorSpeedCapAtArc, CONNECTOR_LENGTH, MOUNTAIN_ROAD_LENGTH, MOUNTAIN_ROAD_POINTS, MOUNTAIN_CAMP, MOUNTAIN_DECK_AREA, MOUNTAIN_DIRT_ROAD, MOUNTAIN_OVERLOOK, MOUNTAIN_PARK, MOUNTAIN_PARKING_STALLS } from './terrain';
 import { MountainSystem, MOUNTAIN_SIGN_BEACH, MOUNTAIN_SIGN, MOUNTAIN_WASHROOM, MOUNTAIN_WATER_TAP, MOUNTAIN_POWER_POST, type MountainTargetKind } from './mountain';
 import { ScenerySystem } from './scenery';
+import { CoastalLifeSystem } from './coastalLife';
+import { updateVegetationWind } from './vegetation';
+import { RoadsideEcologySystem } from './roadsideEcology';
 import { TouchControls, type TouchActionDef } from './touch';
 import { InputModeManager } from './inputMode';
 import { HardwareGamepad, EMPTY_GAMEPAD_STATE, type GamepadButtonName, type HardwareGamepadState } from './gamepad';
@@ -29,7 +32,7 @@ import { PostcardUI } from './postcard';
 import { sleepFadeToBlack } from './tent';
 import { Phase2Scenery, DeparturePackUI, VIEWPOINT_PARK, VIEWPOINT_SIGN } from './phase2';
 import { PaidParkingSystem, PAID_PARKING_LOTS, paidLotById, inPaidLot, paidLotAttractionDist, type PaidParkingLot, type PaidParkingStall } from './parkingLots';
-import { JourneySystem, JOURNEY_ITEMS, JOURNEY_DESTINATIONS, HIGHWAY_STORES, GARAGE_VAN, HIGHWAY_X, HIGHWAY_END_Z, SOFA_POS, JOURNEY_INDOOR_ZONES, destinationDef, journeyItemDef, highwayLaneX, homeDrivewayCurve, chooseStoreStall, STORE_STALL_Z, HOME_PARK_STALL_X, HOME_PARK_STALL_Z, HOME_PARK_GATE, STORE_STALL_CENTER_U, STORE_STALL_OCCUPIED, type HighwayStoreDef } from './journey';
+import { JourneySystem, JOURNEY_ITEMS, JOURNEY_DESTINATIONS, HIGHWAY_STORES, GARAGE_VAN, HIGHWAY_X, HIGHWAY_END_Z, SOFA_POS, JOURNEY_INDOOR_ZONES, destinationDef, journeyItemDef, highwayLaneX, homeDrivewayCurve, chooseStoreStall, STORE_STALL_Z, HOME_PARK_STALL_X, HOME_PARK_STALL_Z, HOME_PARK_GATE, STORE_STALL_CENTER_U, STORE_STALL_OCCUPIED, CAFE_STOOL_U, type HighwayStoreDef } from './journey';
 
 /**
  * 把互動提示裡的鍵盤按鍵寫法換成觸控版說法（只去按鍵，不改動作本身）。
@@ -57,9 +60,13 @@ async function bootstrap(): Promise<void> {
   // 掉幀會連選單點擊都遲鈍。起始維持 min(dpr,2) 畫質，animate 監測
   // 實際幀率：持續低於 45fps 就逐級降解析度（2→1.5→1.25→1，只降
   // canvas、DOM 選單不受影響），回到 57fps 以上一段時間再逐級升回。
-  const pixelRatioCap = Math.min(window.devicePixelRatio || 1, 2);
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  // iPad/iPhone 起始就封頂 1.5：DPR2 的 framebuffer＋MSAA 與全場貼圖
+  // 同時佔 GPU 記憶體，是材質被驅逐/變色塊的壓力來源；DOM 不受影響。
+  const pixelRatioCap = Math.min(window.devicePixelRatio || 1, coarsePointer ? 1.5 : 2);
   let pixelRatio = pixelRatioCap;
   let perfFps = 0;
+  const lightBudgetStats = { points: 0, spots: 0 };
   renderer.setPixelRatio(pixelRatio);
   const applyPixelRatio = (next: number): void => {
     pixelRatio = next;
@@ -87,6 +94,7 @@ async function bootstrap(): Promise<void> {
 
   // Build world systems
   const atmosphere = new AtmosphereSystem(scene);
+  if (coarsePointer) atmosphere.sunLight.shadow.mapSize.set(1536, 1536);
   const terrain = createTerrain(scene);
   const world = await buildWorldProps(scene);
   const mountain = new MountainSystem(scene, { pineTree: world.models.pineTree, rock: world.models.rock });
@@ -94,6 +102,11 @@ async function bootstrap(): Promise<void> {
   // New drone scenery: lake + waterfall, cliffs + lighthouse, meadow + forest
   const scenery = new ScenerySystem(scene, { pineTree: world.models.pineTree, rock: world.models.rock });
   world.obstacles.push(...scenery.getObstacles());
+  // 海岸活動：遠岸輪船／近岸風帆衝浪／沙灘遊客（2026-12-21 Mo）
+  const coastalLife = new CoastalLifeSystem(scene);
+  world.obstacles.push(...coastalLife.getObstacles());
+  const roadsideEcology = new RoadsideEcologySystem(scene);
+  world.obstacles.push(...roadsideEcology.getObstacles());
   const van = new CampervanController(scene, world.models.campervan);
   const cabin = new CamperCabinSystem(van.root, world.models.campervan, world.models.camperUpgrades);
   if (cabin.slidingDoorGlassMat) van.registerTintMaterial(cabin.slidingDoorGlassMat);
@@ -114,6 +127,9 @@ async function bootstrap(): Promise<void> {
     ...mountain.getObstacles(),
     ...phase2Scenery.getObstacles(),
     ...paidParking.getObstacles(),
+    // 交通車動態 OBB（2026-12-21 Mo 禁止穿車）：物件參照常駐，
+    // coastalLife 每幀更新位置，玩家車／單車／人物共用同一碰撞清單。
+    ...coastalLife.getTrafficObstacles(),
   ];
 
   /**
@@ -971,6 +987,23 @@ async function bootstrap(): Promise<void> {
     audio.playDoor();
   };
 
+  // 車鑰匙引擎開關（2026-12-21 Mo）：上車／自動駕駛／自動停車
+  // 自動發動，停妥後可由 CarPlay 車控或白點提示熄火；行駛中
+  // 不准熄火，自動駕駛與停車流程不被打斷。
+  let engineOn = false;
+  const setEngineOn = (on: boolean, announce = true): boolean => {
+    if (!on && (Math.abs(van.speed) > 0.3 || autopilot.status === 'driving')) {
+      if (announce) hud.showToast('🔑 行駛中不能熄火 — 先停妥再關引擎', 2600);
+      return false;
+    }
+    if (engineOn === on) return true;
+    engineOn = on;
+    van.engineOn = on;
+    audio.playSwitchClick();
+    if (announce) hud.showToast(on ? '🔑 車鑰匙轉動 — 引擎發動，儀表亮起' : '🔑 車鑰匙關閉 — 引擎熄火', 2800);
+    return true;
+  };
+  const toggleEngine = (): void => { setEngineOn(!engineOn); };
   const enterVan = () => {
     if (state.mode === 'driving') return;
     // 車庫隨時可坐上駕駛座操作（2026-12-13 Mo）；清單未裝完只擋開車出發，
@@ -985,6 +1018,7 @@ async function bootstrap(): Promise<void> {
     syncEditingState();
     camping.seatedChair = null;
     state.mode = 'driving';
+    setEngineOn(true); // 開門上車轉鑰匙發動
     // 坐上駕駛座就切第一人稱：車燈／方向燈／雙閃開關和手煞車拉把都在
     // 駕駛座面板上，底部面板已拿掉，留在第三人稱會看不到也按不到，
     // 就像坐不進去一樣（2026-12-11 Mo 實測回報）。初始進遊戲仍是
@@ -1449,13 +1483,13 @@ async function bootstrap(): Promise<void> {
     const t = Math.sign(targetZ - curZ) || 1;
     const diff = Math.abs(targetZ - curZ);
     if (diff < 5) {
-      // 相鄰格：倒車出格停穩，前進 S 形斜入鄰格（車頭始終朝西）
+      // 相鄰格：倒車出格停穩，前進 S 形先對正目標格軸線（格口外
+      // 4.3m 處車身已朝西），再直線拉正入格。舊版 S 形一路斜入
+      // 格中心，停妥還斜 4–6°（2026-12-20 稽核 B）。
       const pts: RoutePoint[] = [{ x: 194.3, z: curZ, reverse: true, halt: true, maxSpeed: 0.9 }];
       const p0 = { x: 194.3, z: curZ }, p1 = { x: 189.0, z: curZ };
       const p2 = { x: 189.5, z: targetZ };
-      // 終點略深於格中心 0.6m：末段直行把車身拉正再停（實測停在
-      // 格中心時車身還斜約 9° 就宣告停好），停妥仍在格中心附近。
-      const p3 = { x: HOME_PARK_STALL_X - 1.0, z: targetZ };
+      const p3 = { x: HOME_PARK_STALL_X + 4.3, z: targetZ };
       for (let i = 1; i <= 14; i++) {
         const u = i / 14, v = 1 - u;
         pts.push({
@@ -1464,14 +1498,20 @@ async function bootstrap(): Promise<void> {
           maxSpeed: 0.85,
         });
       }
+      // 直線拉正段：停靠點略深於格中心 0.3m，末點越過承接拉正蠕行
+      pts.push({ x: HOME_PARK_STALL_X + 2.0, z: targetZ, maxSpeed: 0.7 });
+      pts.push({ x: HOME_PARK_STALL_X - 0.3, z: targetZ, maxSpeed: 0.6 });
+      pts.push({ x: HOME_PARK_STALL_X - 1.6, z: targetZ, maxSpeed: 0.55 });
       return pts;
     }
-    // 入格弧半徑 4.2m＋末段直行拉正（3.8m 弧實測停妥還斜約 15°）
+    // 入格弧半徑 4.2m＋末段直行拉正（弧末端在格中心，停妥斜約 5°；
+    // 停靠點改在格中心西 0.3m、末點越過，車身在直線段拉正再停）
     return [
       ...homeExitStallPts(curZ, t),
       { x: HOME_PARK_STALL_X + 4.2, z: targetZ - t * 4.2, maxSpeed: 1.1 },
       ...homeArcPts(HOME_PARK_STALL_X, targetZ - t * 4.2, 4.2, 0, t * Math.PI / 2),
-      { x: HOME_PARK_STALL_X - 1.0, z: targetZ, maxSpeed: 0.7 },
+      { x: HOME_PARK_STALL_X - 0.3, z: targetZ, maxSpeed: 0.6 },
+      { x: HOME_PARK_STALL_X - 1.6, z: targetZ, maxSpeed: 0.55 },
     ];
   };
   /** 從格內離場到閘門外（x=208、車頭朝東）：倒車出格 → 西側通道 →
@@ -1511,6 +1551,40 @@ async function bootstrap(): Promise<void> {
         maxSpeed: 1.1, ...opts,
       });
     }
+    return pts;
+  };
+  /** 對面商店接近（2026-12-20 稽核 B 全家／咖啡撞牆角）：沿正確
+   *  車道開到店前出入口旁邊才左轉橫越到走道外側，再右轉沿走道
+   *  行駛到倒車定位點（staging，車身沿路方向）。舊版橫越點設在
+   *  走道靠店一側（staging.x + side*3），第二段貝茲必須回頭往
+   *  公路方向鉤回定位點，車衝到店牆邊貼牆挪移、累計轉向 565°。
+   *  新版橫越點在走道靠路一側（staging.x - side*3.5），兩段弧
+   *  S 形順向銜接，全程不越過走道中心、不貼店牆；全家／咖啡
+   *  去程與 7-Eleven 回程（對面接近）共用同一條幾何。 */
+  const oppositeStoreApproachPts = (
+    staging: { x: number; z: number }, laneX: number, side: number, dirZ: number,
+    fromZ: number,
+  ): RoutePoint[] => {
+    const entranceZ = staging.z - dirZ * 7; // 出入口橫越線在定位點前 7m
+    const midX = staging.x - side * 3.5; // 走道靠路一側，不越走道中心
+    const r1 = Math.abs(laneX - midX);
+    const pts: RoutePoint[] = [];
+    if (dirZ * (entranceZ - dirZ * (r1 + 10) - fromZ) > 2) {
+      pts.push({ x: laneX, z: entranceZ - dirZ * (r1 + 10), maxSpeed: 3.2 });
+    }
+    if (dirZ * (entranceZ - dirZ * r1 - fromZ) > 0.5) {
+      pts.push({ x: laneX, z: entranceZ - dirZ * r1, maxSpeed: 1.6 });
+    }
+    pts.push(...bezierTurnPts(
+      { x: laneX, z: entranceZ - dirZ * r1 },
+      { x: laneX, z: entranceZ },
+      { x: midX, z: entranceZ },
+      { maxSpeed: 1.05 }));
+    pts.push(...bezierTurnPts(
+      { x: midX, z: entranceZ },
+      { x: staging.x, z: entranceZ },
+      { x: staging.x, z: staging.z },
+      { maxSpeed: 0.95 }, 10));
     return pts;
   };
   /** 沿正確車道開到出入口旁邊（轉彎半徑 7m）才轉入側邊出入口。 */
@@ -1591,8 +1665,9 @@ async function bootstrap(): Promise<void> {
         ...bezierTurnPts(
           { x: otherLaneX, z: -19.4 + travelDirZ * 11 },
           { x: otherLaneX, z: -19.4 },
-          { x: 196.5, z: -19.4 },
+          { x: 204, z: -19.4 },
           { maxSpeed: 1.05 }),
+        { x: 197.5, z: -19.4, maxSpeed: 1.1 },
       ];
     }
     const travelDirZ = headingNorth ? -1 : headingSouth ? 1 : pose.z > -19.4 ? -1 : 1;
@@ -1611,8 +1686,9 @@ async function bootstrap(): Promise<void> {
       pts.push(...bezierTurnPts(
         { x: laneX, z: -19.4 - travelDirZ * 11 },
         { x: laneX, z: -19.4 },
-        { x: 196.5, z: -19.4 },
+        { x: 204, z: -19.4 },
         { maxSpeed: 1.05 }));
+      pts.push({ x: 197.5, z: -19.4, maxSpeed: 1.1 });
     } else {
       pts.push({ x: laneX, z: -19.4, halt: true, maxSpeed: 1.2 });
       pts.push({ x: 196.5, z: -19.4, maxSpeed: 1.0 });
@@ -1722,13 +1798,17 @@ async function bootstrap(): Promise<void> {
       const laneX = highwayLaneX(outbound); // 靠右車道中心
       const points: RoutePoint[] = [];
       const stops: RouteStop[] = [];
-      const pushPt = (x: number, z: number, opts: Partial<RoutePoint> = {}) => {
+      // 回傳實際加入（或被合併到）的點索引：停靠點索引必須以此為準，
+      // 舊版用未合併前的序號，繳費點被推到閘門外，車停閘口永遠
+      // 不轉 paused 等繳費（全家／7-Eleven 智慧場實測）。
+      const pushPt = (x: number, z: number, opts: Partial<RoutePoint> = {}): number => {
         const last = points[points.length - 1];
         if (last && Math.hypot(x - last.x, z - last.z) < 0.55 && !opts.halt) {
           if (opts.reverse) last.reverse = true;
-          return;
+          return points.length - 1;
         }
         points.push({ x, z, ...opts });
+        return points.length - 1;
       };
       // 沿 z 平滑橫移（smoothstep 兩端切線沿路，不斜切護欄）
       const lateralTo = (zFrom: number, zTo: number, xFrom: number, xTo: number, maxSpeed?: number) => {
@@ -1789,9 +1869,13 @@ async function bootstrap(): Promise<void> {
         // 停在收費充電停車場：倒車出格 → 閘門前繳費 → 出場併回車道。
         points.push({ x: van.x, z: van.z });
         const exit = paidExitPts(paidLotNow);
-        for (const pt of exit.pts) pushPt(pt.x, pt.z, pt);
+        let payPointIndex = -1;
+        exit.pts.forEach((pt, i) => {
+          const idx = pushPt(pt.x, pt.z, pt);
+          if (i === exit.payIdx) payPointIndex = idx;
+        });
         if (paidFeeDue(paidLotNow)) {
-          stops.push({ pointIndex: 1 + exit.payIdx, id: 'paid-gate-pay', name: '停車場閘門繳費', inStall: false });
+          stops.push({ pointIndex: payPointIndex, id: 'paid-gate-pay', name: '停車場閘門繳費', inStall: false });
         }
         for (const pt of sideTurnIntoLanePts(points[points.length - 1].x, paidLotNow.gate.z, dirZ)) pushPt(pt.x, pt.z, pt);
       } else if (startAtConnector) {
@@ -1821,12 +1905,15 @@ async function bootstrap(): Promise<void> {
         // 不能直接朝車道曲線開，否則在格內掉頭撞圍籬卡住（Mo 實測）。
         points.push({ x: van.x, z: van.z });
         const exit = homeExitLotPts(HOME_PARK_STALL_Z[homeStallIdx]);
-        for (const pt of exit.pts) pushPt(pt.x, pt.z, pt);
+        let payPointIndex = -1;
+        exit.pts.forEach((pt, i) => {
+          const idx = pushPt(pt.x, pt.z, pt);
+          if (i === exit.payIdx) payPointIndex = idx;
+        });
         if (homeParkFeeDue()) {
-          // pushPt 可能合併相近點，繳費停靠點以實際最後加入位置為準：
-          // exit.pts 中 payIdx 之前每點間距都 >0.55，不會被合併。
+          // pushPt 可能合併相近點，繳費停靠點以實際加入位置為準。
           stops.push({
-            pointIndex: 1 + exit.payIdx, id: 'home-gate-pay',
+            pointIndex: payPointIndex, id: 'home-gate-pay',
             name: '停車場閘門繳費', inStall: false,
           });
         }
@@ -1877,21 +1964,11 @@ async function bootstrap(): Promise<void> {
           const midX = points[points.length - 1].x;
           if (dirZ * (staging.z - midZ) > 2) lateralTo(midZ, staging.z, midX, staging.x, 2.2);
         } else {
-          const entranceZ = staging.z - dirZ * 3;
-          const turnStartX = staging.x + store.side * 3;
-          const r1 = Math.abs(laneX - turnStartX);
-          pushPt(laneX, entranceZ - dirZ * (r1 + 10), { maxSpeed: 3.2 });
-          pushPt(laneX, entranceZ - dirZ * r1, { maxSpeed: 1.6 });
-          for (const pt of bezierTurnPts(
-            { x: laneX, z: entranceZ - dirZ * r1 },
-            { x: laneX, z: entranceZ },
-            { x: turnStartX, z: entranceZ },
-            { maxSpeed: 1.05 })) pushPt(pt.x, pt.z, pt);
-          for (const pt of bezierTurnPts(
-            { x: turnStartX, z: entranceZ },
-            { x: staging.x, z: entranceZ },
-            { x: staging.x, z: staging.z },
-            { maxSpeed: 0.95 })) pushPt(pt.x, pt.z, pt);
+          // 對面商店：S 形順向接近，不鉤回貼牆（見 oppositeStoreApproachPts）
+          const fromZ = points[points.length - 1].z;
+          for (const pt of oppositeStoreApproachPts(staging, laneX, store.side, dirZ, fromZ)) {
+            pushPt(pt.x, pt.z, pt);
+          }
         }
         // 定位點停穩換檔，再倒車入格（不停大門、不堵出入口）
         pushPt(staging.x, staging.z, { halt: true, maxSpeed: 2.2 });
@@ -2312,6 +2389,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (van.brakeTestOn) toggleBrakeTest();
+    setEngineOn(true, false);
     const ctx = autopilotContext();
     if ((ctx === 'garage' || ctx === 'highway' || ctx === 'returning') && autopilot.dest !== 'home') {
       // 公路/小路段目的地同步旅程目的地，沿小路開到對的營地。
@@ -2660,12 +2738,15 @@ async function bootstrap(): Promise<void> {
       hud.showToast(`🅿 進入收費停車場 — 出場前請繳費 NT$${HOME_PARK_FEE}／次`, 3400);
     }
     if (!inside && van.x > 204 && homeParkSession?.paid) homeParkSession = null;
-    // 出場方向（車頭朝東往閘門）且未繳費：鎖閘門並提示繳費；
+    // 鎖桿只認「人在場內＋未繳費＋朝出場方向」：場外接近進場
+    // 一律解除 hold 抬桿，即使還有未繳 session（進場後出場仍要
+    // 繳費）；舊版未繳 session 在場外接近時閘桿不抬（稽核 B）。
     // 進場方向（朝西）不鎖，閘門照常自動抬桿。
     const gateDist = Math.hypot(van.x - 202.4, van.z + 19.4);
     const headingEast = -Math.sin(van.yaw) > 0.3;
-    // 自動駕駛離場路線含繳費停靠點時，接近閘門全程鎖桿，繳費後才抬。
-    const autopilotPayExit = autopilot.route?.stops.some((st) => st.id === 'home-gate-pay') ?? false;
+    // 自動駕駛離場路線含繳費停靠點時，場內接近閘門全程鎖桿，繳費後才抬。
+    const autopilotPayExit = inside &&
+      (autopilot.route?.stops.some((st) => st.id === 'home-gate-pay') ?? false);
     const hold = inside && homeParkFeeDue() && gateDist < 9.5 &&
       (headingEast || autopilotPayExit);
     journey.homeGateHold = hold;
@@ -2682,6 +2763,10 @@ async function bootstrap(): Promise<void> {
   interface PaidSession {
     enteredAt: number; paid: boolean; chargeKwh: number;
     chargingStallId: string | null; noticeAt: number;
+    /** 是否已成立收費：停入格位或充電才成立。
+     *  只是擦過場地邊界／跨閘線延伸段（山頂單格進出、路過）不成立，
+     *  未繳費硬擋不得誤傷路過車輛（2026-12-20 入口缺陷）。 */
+    chargeable: boolean;
   }
   const paidSessions = new Map<string, PaidSession>();
   const CHARGE_FEE_PER_KWH = 12;
@@ -2691,7 +2776,7 @@ async function bootstrap(): Promise<void> {
   };
   const paidFeeDue = (lot: PaidParkingLot): boolean => {
     const ses = paidSessions.get(lot.id);
-    return !!ses && !ses.paid;
+    return !!ses && ses.chargeable && !ses.paid;
   };
   /** 露營車目前停在哪個充電格（格心 2.4m 內、近乎停穩）。 */
   const vanPaidStall = (): { lot: PaidParkingLot; stall: PaidParkingStall } | null => {
@@ -2705,7 +2790,7 @@ async function bootstrap(): Promise<void> {
   const ensurePaidSession = (lot: PaidParkingLot): PaidSession => {
     let ses = paidSessions.get(lot.id);
     if (!ses) {
-      ses = { enteredAt: elapsed, paid: false, chargeKwh: 0, chargingStallId: null, noticeAt: 0 };
+      ses = { enteredAt: elapsed, paid: false, chargeKwh: 0, chargingStallId: null, noticeAt: 0, chargeable: false };
       paidSessions.set(lot.id, ses);
     }
     return ses;
@@ -2723,6 +2808,7 @@ async function bootstrap(): Promise<void> {
     if (!here) return false;
     const { lot, stall } = here;
     const ses = ensurePaidSession(lot);
+    ses.chargeable = true; // 已停入充電格，收費成立
     if (ses.chargingStallId) { stopCharging(lot, '已拔下充電槍'); audio.playSwitchClick(); return true; }
     if (stall.occupied) return false;
     if (cabin.power.batteryPercent >= 99.5) {
@@ -2934,14 +3020,20 @@ async function bootstrap(): Promise<void> {
             { x: exitLaneX, z: inStall.z },
             { x: exitLaneX, z: inStall.z + aisleDirZ * 2.2 },
             { maxSpeed: 0.85 }));
-          pts.push({ x: exitLaneX, z: lot.gate.z - aisleDirZ * 4.0, maxSpeed: 0.9 });
+          // 近閘格（2／4 號，距閘門軸線 3.8m）：轉正弧末端已越過
+          // 「閘門前 4m」直線點，舊版路線回頭倒退一段再轉向；
+          // 改由轉正弧末端直接接繳費弧，繳費點在弧末段、閘門內側。
+          const turnEndZ = inStall.z + aisleDirZ * 2.2;
+          const straightZ = lot.gate.z - aisleDirZ * 4.0;
+          const arcStartZ = aisleDirZ * (straightZ - turnEndZ) > 0.6 ? straightZ : turnEndZ;
+          if (arcStartZ === straightZ) pts.push({ x: exitLaneX, z: straightZ, maxSpeed: 0.9 });
           const arcStart = pts.length;
           pts.push(...bezierTurnPts(
-            { x: exitLaneX, z: lot.gate.z - aisleDirZ * 4.0 },
+            { x: exitLaneX, z: arcStartZ },
             { x: exitLaneX, z: lot.gate.z },
             { x: lot.gate.x + side * 1.3, z: lot.gate.z },
             { maxSpeed: 0.8 }, 12));
-          payIdx = arcStart + 7;
+          payIdx = arcStart + (arcStartZ === straightZ ? 7 : 9);
         } else {
           pts.push({ x: payPt.x, z: payPt.z, halt: true, maxSpeed: 0.95 });
           payIdx = pts.length - 1;
@@ -2999,12 +3091,18 @@ async function bootstrap(): Promise<void> {
         const noseWest = fwdX < -0.3;
         const mouth = { x: inStall.x + fx * 3.8, z: inStall.z + fz * 3.8 };
         pts.push({ x: mouth.x, z: mouth.z, reverse: !noseWest, halt: !noseWest, maxSpeed: 0.7 });
+        // 1／2 號格距閘門近：轉正弧末端不得越過繳費點再回頭
+        // （舊版 1 號格弧末 z=-75.2 已到閘線、繳費點 z=-71.3 在
+        // 車後，自動駕駛掉頭西繞掃步道燈、東回撞閘門機卡死）。
+        // 弧末 clamp 在 z=-73.6，繳費點取弧末與原繳費點較北者，
+        // 全程單調往北，不掃步道燈（x=-47.2）／閘門機（x=-39.4）。
+        const turnEndZ = Math.max(inStall.z - 4.2, -73.6);
         pts.push(...bezierTurnPts(
           mouth,
           { x: -43.6, z: inStall.z },
-          { x: -43.6, z: inStall.z - 4.2 },
+          { x: -43.6, z: turnEndZ },
           { maxSpeed: 0.75 }, 12));
-        pts.push({ x: payPt.x, z: payPt.z, maxSpeed: 0.9 });
+        pts.push({ x: payPt.x, z: Math.min(payPt.z, turnEndZ), maxSpeed: 0.9 });
         payIdx = pts.length - 1;
       } else {
         pts.push({ x: payPt.x, z: payPt.z, reverse: fwdZ < -0.3, halt: true, maxSpeed: 0.9 });
@@ -3132,12 +3230,26 @@ async function bootstrap(): Promise<void> {
       const inside = inPaidLot(lot, van.x, van.z, van.y);
       let ses = paidSessions.get(lot.id);
       if (inside && !ses && state.mode === 'driving') {
+        // 先建暫定 session，不立即收費：擦過邊界不算進場停車。
         ses = ensurePaidSession(lot);
-        hud.showToast(`🅿 進入${lot.name} — 出場繳費 NT$${lot.fee}／次，每格有 Type 2／CCS2 充電座`, 3800);
       }
-      if (!inside && ses?.paid) {
+      if (ses && !ses.chargeable && state.mode === 'driving') {
+        // 收費成立條件：停入格位（格心 3.4m 內）或充電中。
+        // 不用「跨閘線」成立：山頂泥土路進單格的路線本身就跨過
+        // 閘線延伸段（x≈-44.8、z=-75.2），用閘線判定會把去
+        // 單格／路過轉彎的車誤判進場收費、出場再硬擋卡死
+        // （2026-12-20 入口缺陷實測）。只穿通道未停格出場不收費，
+        // 停格／充電者出場未繳仍硬擋。
+        const nearStall = lot.stalls.some((st) => Math.hypot(van.x - st.x, van.z - st.z) < 3.4);
+        if (nearStall || ses.chargingStallId) {
+          ses.chargeable = true;
+          hud.showToast(`🅿 進入${lot.name} — 出場繳費 NT$${lot.fee}／次，每格有 Type 2／CCS2 充電座`, 3800);
+        }
+      }
+      if (!inside && ses && (ses.paid || !ses.chargeable)) {
         const b = lot.bounds;
-        if (van.x < b.minX - 3 || van.x > b.maxX + 3 || van.z < b.minZ - 3 || van.z > b.maxZ + 3) {
+        const margin = ses.paid ? 3 : 1.5;
+        if (van.x < b.minX - margin || van.x > b.maxX + margin || van.z < b.minZ - margin || van.z > b.maxZ + margin) {
           paidSessions.delete(lot.id);
           ses = undefined;
         }
@@ -3158,7 +3270,7 @@ async function bootstrap(): Promise<void> {
         hud.showToast(`🎫 出場請先繳費 NT$${paidTotal(lot)} — 點「繳停車費」或到繳費機付款`, 3800);
       }
       // 未繳費硬闖閘口：擋回場內（閘桿不抬，車不能穿過去）
-      if (ses && !ses.paid && state.mode === 'driving') {
+      if (ses && ses.chargeable && !ses.paid && state.mode === 'driving') {
         const crossed = lot.gate.side === 'east'
           ? prevVanX <= lot.gate.x && van.x > lot.gate.x && Math.abs(van.z - lot.gate.z) < 3
           : lot.gate.side === 'west'
@@ -3206,6 +3318,7 @@ async function bootstrap(): Promise<void> {
       return false;
     }
     if (van.brakeTestOn) toggleBrakeTest();
+    setEngineOn(true, false);
     const points: RoutePoint[] = [{ x: van.x, z: van.z }];
     let stopYaw = stall.yaw;
     let stopPointIndex = -1; // -1 = 路線最後一點；觀景格另加越過點讓投影抵達停靠弧長
@@ -3310,23 +3423,8 @@ async function bootstrap(): Promise<void> {
           });
         }
       } else {
-        const entranceZ = staging.z - dirZ * 3;
-        const turnStartX = staging.x + store.side * 3;
-        const r1 = Math.abs(laneX - turnStartX);
-        if (dirZ * (entranceZ - dirZ * (r1 + 10) - pose.z) > 2) {
-          points.push({ x: laneX, z: entranceZ - dirZ * (r1 + 10), maxSpeed: 3.2 });
-        }
-        points.push({ x: laneX, z: entranceZ - dirZ * r1, maxSpeed: 1.6 });
-        points.push(...bezierTurnPts(
-          { x: laneX, z: entranceZ - dirZ * r1 },
-          { x: laneX, z: entranceZ },
-          { x: turnStartX, z: entranceZ },
-          { maxSpeed: 1.05 }));
-        points.push(...bezierTurnPts(
-          { x: turnStartX, z: entranceZ },
-          { x: staging.x, z: entranceZ },
-          { x: staging.x, z: staging.z },
-          { maxSpeed: 0.95 }));
+        // 對面商店：S 形順向接近，不鉤回貼牆（見 oppositeStoreApproachPts）
+        points.push(...oppositeStoreApproachPts(staging, laneX, store.side, dirZ, pose.z));
       }
       points.push({ x: staging.x, z: staging.z, halt: true, maxSpeed: 1.4 });
       for (let i = 1; i <= 12; i++) {
@@ -3350,6 +3448,8 @@ async function bootstrap(): Promise<void> {
         // 已停在格內再停其他格：先倒車出格到通道再轉入目標格，
         // 不能直接朝通道弧線起點開（格內掉頭卡住，Mo 實測）。
         points.push(...homeStallToStallPts(HOME_PARK_STALL_Z[curStallIdx], stall.z));
+        // 末點是越過點（承接拉正蠕行），停靠點在其前一點
+        stopPointIndex = points.length - 2;
       } else if (journey.stage === 'garage' && van.z > -8.6) {
         // 車庫內選格：先開捲門，沿車庫中央直行出庫，不斜切門框；
         // 出庫後對正閘門再西行進停車場。器材未裝完也放行停車，
@@ -3387,7 +3487,10 @@ async function bootstrap(): Promise<void> {
         });
       }
       points.push({ x: 188.5, z: stall.z, maxSpeed: 0.9 });
-      points.push({ x: stall.x, z: stall.z, maxSpeed: 0.8 });
+      // 停靠點略深於格中心＋越過點：直線段把車身拉正再停（停正門檻已收緊）
+      points.push({ x: stall.x - 0.3, z: stall.z, maxSpeed: 0.7 });
+      stopPointIndex = points.length - 1;
+      points.push({ x: stall.x - 1.6, z: stall.z, maxSpeed: 0.55 });
       }
     } else if (stall.id === 'beach-park' && pose.z < 18) {
       // 先對正車格軸線再直行進格：舊 S 彎會掃到北側三角錐。
@@ -3469,6 +3572,13 @@ async function bootstrap(): Promise<void> {
         }
         const lastPt = points[points.length - 1];
         stopYaw = Math.atan2(-(stall.x - lastPt.x), -(stall.z - lastPt.z));
+        // 末段對正點：沿進格軸線直線進格，車身拉正再停
+        // （舊版橫移後直接斜入格心，停妥斜約 4.5°，稽核 B）。
+        const dLast = Math.hypot(stall.x - lastPt.x, stall.z - lastPt.z);
+        if (dLast > 2.4) {
+          const u = 2.2 / dLast;
+          points.push({ x: stall.x - (stall.x - lastPt.x) * u, z: stall.z - (stall.z - lastPt.z) * u, maxSpeed: 0.5 });
+        }
       }
       points.push({ x: stall.x, z: stall.z, maxSpeed: 0.55 });
       stopPointIndex = points.length - 1;
@@ -3852,6 +3962,9 @@ async function bootstrap(): Promise<void> {
       toggleBrakeTest();
     } else if (kind === 'autopilot') {
       openCarPlay('autopilot');
+    } else if (kind === 'mailibao') {
+      audio.playSwitchClick();
+      van.mailibao.wake();
     }
   };
 
@@ -3865,7 +3978,7 @@ async function bootstrap(): Promise<void> {
     const aim = van.getDashboardAim(camera);
     if (!aim) return false;
     // 副駕只操作 CarPlay 螢幕，不碰方向燈／手煞車等駕駛開關。
-    if (state.mode === 'passenger' && aim.kind !== 'carplay') return false;
+    if (state.mode === 'passenger' && aim.kind !== 'carplay' && aim.kind !== 'mailibao') return false;
     if (aim.kind === 'carplay') {
       if (!van.carplayPowerOn) {
         van.setCarPlayPower(true);
@@ -3943,6 +4056,7 @@ async function bootstrap(): Promise<void> {
       windowTintOn,
       windowTintPct: Math.round(van.windowTintLevel * 100),
       wipersOn: van.wipersOn,
+      engineOn,
       raining: atmosphere.weather === 'rain',
       musicPlaying: music.playing,
       musicMode: music.mode,
@@ -3982,6 +4096,7 @@ async function bootstrap(): Promise<void> {
       hud.showToast(on ? '🌧 雨刷已開啟 — 前擋兩個雨刷刷動中' : '雨刷已關閉，回到停放位置', 2000);
       carplayUI.update(getCarPlayState());
     },
+    onToggleEngine: () => { audio.unlock(); toggleEngine(); carplayUI.update(getCarPlayState()); },
     onMusicToggle: () => {
       audio.unlock();
       // 常駐音樂開關（🔊/🔇）與 CarPlay 同步：靜音時點播放先解除靜音。
@@ -4257,6 +4372,7 @@ async function bootstrap(): Promise<void> {
   // 「點擊「掛回車架」收納單車」，E 動作卻是下車，點下去就變成下車／牽車，
   // 跟文字不一致。每幀產生 promptText 時同步設定這個動作（見下方更新迴圈）。
   let currentPromptAction: (() => void) | null = null;
+  let lastPromptText = ''; // 麥力寶依目前提示回答
 
   const handleInteract = () => {
     if (state.screen !== 'playing' || paused) return;
@@ -5054,7 +5170,10 @@ async function bootstrap(): Promise<void> {
     const aim = forcedAimId ? { id: forcedAimId, label: '' } : journeyAim();
     if (!aim) return false;
     audio.unlock();
-    if (aim.id === 'stand') {
+    if (aim.id === 'tv:intro') {
+      journey.openTvVideo();
+      hud.showToast('📺 麥力寶介紹影片 — 靜音播放，點 🔊 開聲音', 2600);
+    } else if (aim.id === 'stand') {
       journey.standUp();
       safeSpawn(new THREE.Vector3(SOFA_POS.x, 0, SOFA_POS.z - 0.9), camping.yaw);
       audio.playPickup();
@@ -5104,7 +5223,7 @@ async function bootstrap(): Promise<void> {
     } else if (aim.id === 'cafe:sit') {
       heroActionPose = 'coffee'; heroActionUntil = elapsed + 6;
       const cafe = HIGHWAY_STORES.find((st) => st.kind === 'cafe')!;
-      camping.spawnAt(new THREE.Vector3(HIGHWAY_X + cafe.side * 13.0, 0, cafe.z), cafe.side < 0 ? Math.PI / 2 : -Math.PI / 2);
+      camping.spawnAt(new THREE.Vector3(HIGHWAY_X + cafe.side * CAFE_STOOL_U, 0, cafe.z), cafe.side < 0 ? Math.PI / 2 : -Math.PI / 2);
       hud.showToast('☕ 坐在吧台看 MAZY 機器人沖咖啡 — 白點指檯面咖啡杯點一杯', 3600);
     } else if (aim.id.startsWith('shop:')) {
       heroActionPose = 'shop'; heroActionUntil = elapsed + 2.6;
@@ -5312,6 +5431,11 @@ async function bootstrap(): Promise<void> {
       audio.unlock();
       toggleRain();
     },
+    onToggleFog: () => {
+      const on = atmosphere.toggleFog();
+      hud.showToast(on ? '🌫 霧氣開啟' : '🌫 霧氣關閉 — 海岸景觀看得更清楚', 1800);
+      return on;
+    },
     onToggleAudio: () => {
       audio.unlock();
       const m = audio.toggleMute();
@@ -5447,6 +5571,29 @@ async function bootstrap(): Promise<void> {
     return false;
   };
 
+  // 麥力寶依目前地點／階段／提示回答（Mo：顯示訊息到哪就回答什麼）
+  van.mailibao.setContextProvider(() => {
+    const nav = navRoute();
+    const park = nearbyParkingAlert();
+    const stageNames: Record<string, string> = {
+      sofa: '客廳沙發', living: '客廳', garage: '車庫', highway: '海岸公路',
+      returning: '回程公路', arrived: '營地', returned: '回到客廳', none: getLocationName(van.x, van.z),
+    };
+    return {
+      location: stageNames[journey.stage] ?? getLocationName(van.x, van.z),
+      stage: journey.stage,
+      mode: state.mode,
+      prompt: lastPromptText,
+      destination: journey.stage === 'none' || journey.stage === 'arrived' ? nav.destName : destinationDef(journey.destination).name,
+      distanceText: journey.stage === 'none' || journey.stage === 'arrived' ? `${Math.round(nav.distanceM)} 公尺` : '',
+      autopilotText: autopilot.status === 'driving' ? '自動駕駛進行中，碰方向或油門就能接管'
+        : autopilot.status === 'paused' ? `自動駕駛停靠中${autopilot.pausedStopName ? `（${autopilot.pausedStopName}）` : ''}` : '',
+      parkingText: park ? `附近有${park.name}，約 ${Math.round(park.distanceM)} 公尺，空位 ${park.available} 格` : '',
+      engineOn,
+      speedKmh: van.getSpeedKmh(),
+    };
+  });
+
   // 駕駛座第一人稱點一下實體儀表／CarPlay／方向燈按鈕列（跟白點瞄準同一組動作）。
   // CarPlay 要用點擊在螢幕上的位置（uv）決定點到哪個 App 或按鈕，所以另外處理。
   const tryHitDashboardControls = (clientX: number, clientY: number, useCenter: boolean): boolean => {
@@ -5464,7 +5611,7 @@ async function bootstrap(): Promise<void> {
     cabinRaycaster.setFromCamera(cabinRayNdc, camera);
     const hit = van.hitTestDashboard(cabinRaycaster);
     if (!hit) return false;
-    if (state.mode === 'passenger' && hit.kind !== 'carplay') return false;
+    if (state.mode === 'passenger' && hit.kind !== 'carplay' && hit.kind !== 'mailibao') return false;
     if (hit.kind === 'carplay') {
       const tap = van.carplayTapAt(hit.uv);
       if (tap === 'power-on') {
@@ -5676,6 +5823,11 @@ async function bootstrap(): Promise<void> {
       state.weatherLabel = atmosphere.getWeatherLabel();
       lastNotifiedWeather = nextW;
       hud.showToast(`天氣切換為：${atmosphere.getWeatherIcon()} ${state.weatherLabel}`, 1800);
+    } else if (code === 'KeyU') {
+      const on = atmosphere.toggleFog();
+      const fogBtn = document.getElementById('btn-fog');
+      if (fogBtn) fogBtn.textContent = on ? '🌫 霧氣：開' : '🌫 霧氣：關';
+      hud.showToast(on ? '🌫 霧氣開啟' : '🌫 霧氣關閉 — 海岸景觀看得更清楚', 1800);
     } else if (code === 'KeyM') {
       const m = audio.toggleMute();
       hud.showToast(m ? '背景聲音已關閉' : '背景聲音已開啟', 1500);
@@ -5796,18 +5948,23 @@ async function bootstrap(): Promise<void> {
       if (state.mode === 'driving') tryHitDashboardHeadlightSwitch(clientX, clientY, useCenter);
     } else if (state.mode === 'cabin') {
       tryHitCabinLightTouchPanel(clientX, clientY, useCenter);
-    } else if (state.mode === 'walking' && journey.stage === 'living') {
-      // 直接點照片／標籤選目的地（iPad 手指／滑鼠都可），優先於裝備擺放分支，
-      // 避免已選裝備時點按被擺放邏輯吃掉（2026-12-13 Mo iPad 實測）。
+    } else if (state.mode === 'walking' && (journey.stage === 'living' || journey.stage === 'sofa' || journey.stage === 'returned')) {
+      // 直接點電視看介紹影片（2026-12-20 Mo）；點照片選目的地（iPad 手指／滑鼠都可），
+      // 優先於裝備擺放分支，避免已選裝備時點按被擺放邏輯吃掉（2026-12-13 Mo iPad 實測）。
       const rect = canvas.getBoundingClientRect();
       const ndcX = useCenter ? 0 : ((clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = useCenter ? 0 : -((clientY - rect.top) / rect.height) * 2 + 1;
-      const destId = journey.pickDestinationAtPointer(camera, ndcX, ndcY);
-      if (destId) chooseDestination(destId);
-      else {
-        // 點位沒精確落在照片上、但白點正指著某張照片時，點畫面就選那張
-        const aim = journeyAim();
-        if (aim?.id.startsWith('dest:')) chooseDestination(aim.id.slice(5));
+      if (journey.pickTvAtPointer(camera, ndcX, ndcY)) journeyInteract('tv:intro');
+      else if (journey.stage === 'living') {
+        const destId = journey.pickDestinationAtPointer(camera, ndcX, ndcY);
+        if (destId) chooseDestination(destId);
+        else {
+          // 點位沒精確落在照片上、但白點正指著某張照片時，點畫面就選那張
+          const aim = journeyAim();
+          if (aim?.id.startsWith('dest:')) chooseDestination(aim.id.slice(5));
+        }
+      } else if (journey.stage === 'sofa') {
+        journeyInteract('stand');
       }
     } else if (state.mode === 'walking' && journey.isActive()) {
       const rect = canvas.getBoundingClientRect();
@@ -5948,6 +6105,7 @@ async function bootstrap(): Promise<void> {
     if (
       !lightPanel.isOpen() &&
       !hud.isHelpModalOpen() &&
+      !(e.target as HTMLElement | null)?.closest('button, [role="dialog"], input, select, textarea') &&
       pointerMovedDist < maxDrag &&
       Math.min(e.timeStamp - pointerDownTime, performance.now() - pointerDownHandlerTime) < maxMs
     ) {
@@ -6115,6 +6273,8 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     paused = true;
+    // iPad GPU 資源壓力時 context 遺失：明示使用者而非只剩黑畫面
+    hud.showToast('⚠️ 畫面資源不足（WebGL context 遺失）— 請重新整理頁面繼續', 8000);
   });
   canvas.addEventListener('webglcontextrestored', () => {
     paused = false;
@@ -6367,7 +6527,7 @@ async function bootstrap(): Promise<void> {
     heroPrevZ = camping.z;
     const action = heroActionPose && elapsed < heroActionUntil ? heroActionPose : null;
     const cafe = HIGHWAY_STORES.find((st) => st.kind === 'cafe')!;
-    const cafeSitX = HIGHWAY_X + cafe.side * 13.0;
+    const cafeSitX = HIGHWAY_X + cafe.side * CAFE_STOOL_U;
     const atCafeBar = Math.hypot(camping.x - cafeSitX, camping.z - cafe.z) < 1.3 && !camping.isMoving;
     let heroPose: HeroPose = 'stand';
     let heroY = camping.y;
@@ -6411,7 +6571,9 @@ async function bootstrap(): Promise<void> {
     if (third || panoPreviewOpen || overlookMode) {
       if (panoPreviewOpen && panoView === 'first') hero.hide();
       else {
-        hero.placeAt(heroX, heroY, heroZ, camping.yaw);
+        // 吧台坐姿固定面朝機器人，拖曳轉鏡頭時人不跟著旋轉掃櫃
+        const heroYaw = cafeCompanionZ !== null ? (cafe.side < 0 ? Math.PI / 2 : -Math.PI / 2) : camping.yaw;
+        hero.placeAt(heroX, heroY, heroZ, heroYaw);
         hero.update(dt, heroPose, speed);
       }
     } else {
@@ -6426,7 +6588,7 @@ async function bootstrap(): Promise<void> {
       companion.update(dt, 'sit');
       companionInit = false;
     } else if (cafeCompanionZ !== null) {
-      companion.placeAt(cafeSitX, camping.y + 0.76, cafeCompanionZ, camping.yaw);
+      companion.placeAt(cafeSitX, camping.y + 0.76, cafeCompanionZ, cafe.side < 0 ? Math.PI / 2 : -Math.PI / 2);
       companion.update(dt, 'coffee');
       companionInit = false;
     } else {
@@ -6590,9 +6752,17 @@ async function bootstrap(): Promise<void> {
       camera.lookAt(van.x + 3.6, van.y + 2.7, van.z + 3.6);
       focusVec.set(van.x, van.y, van.z);
       atmosphere.update(dt, elapsed, focusVec, false);
-      terrain.update(elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor);
+      terrain.update(elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor, atmosphere.rainIntensity, atmosphere.windBoost, atmosphere.fog.color, atmosphere.fog.density);
       mountain.update(dt, elapsed, atmosphere.weather, atmosphere.nightFactor);
       scenery.update(dt, elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor);
+      coastalLife.update(dt, elapsed, {
+        vanX: van.x, vanZ: van.z, vanVelZ: -Math.cos(van.yaw) * van.speed,
+        personX: state.mode === 'biking' ? bike.x : camping.x,
+        personZ: state.mode === 'biking' ? bike.z : camping.z,
+        personActive: state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'biking',
+      });
+    updateVegetationWind(elapsed, atmosphere.windBoost);
+      updateVegetationWind(elapsed, atmosphere.windBoost);
       cabin.update(dt, elapsed, atmosphere.solarFactor, atmosphere.weather, atmosphere.nightFactor, false);
       awning.update(dt, elapsed, atmosphere.nightFactor);
       bike.syncWorldCoords();
@@ -7222,9 +7392,15 @@ async function bootstrap(): Promise<void> {
           ? '帳篷裡休憩'
           : getLocationName(state.player.x, state.player.z);
 
-    terrain.update(elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor);
+    terrain.update(elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor, atmosphere.rainIntensity, atmosphere.windBoost, atmosphere.fog.color, atmosphere.fog.density);
     mountain.update(dt, elapsed, atmosphere.weather, atmosphere.nightFactor);
     scenery.update(dt, elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor);
+    coastalLife.update(dt, elapsed, {
+        vanX: van.x, vanZ: van.z, vanVelZ: -Math.cos(van.yaw) * van.speed,
+        personX: state.mode === 'biking' ? bike.x : camping.x,
+        personZ: state.mode === 'biking' ? bike.z : camping.z,
+        personActive: state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'biking',
+      });
     world.update(elapsed);
     camping.updateEffects(dt, elapsed, atmosphere.nightFactor);
 
@@ -7234,6 +7410,26 @@ async function bootstrap(): Promise<void> {
     const distToVan = Math.hypot(camera.position.x - van.x, camera.position.z - van.z);
     const isPlayingGuitar =
       (state.mode === 'walking' || state.mode === 'sitting') && state.selectedGear === 'guitar';
+    // 背景環境聲場景閘門（2026-12-21 Mo）：客廳／車庫／商店室內、
+    // 車廂與帳篷內不播海浪海風背景聲；真正出門到戶外才淡入。
+    // 用玩家／車輛所在位置判斷，不用相機，避免第三人稱鏡頭穿牆誤判。
+    const audioFocus =
+      state.mode === 'driving' || state.mode === 'passenger' || state.mode === 'cabin'
+        ? van
+        : camping;
+    const inHomeInterior = JOURNEY_INDOOR_ZONES.some((zone) =>
+      audioFocus.x >= zone.minX && audioFocus.x <= zone.maxX &&
+      audioFocus.z >= zone.minZ && audioFocus.z <= zone.maxZ);
+    const inStoreInterior = HIGHWAY_STORES.some((store) => {
+      if (store.kind !== 'store') return false;
+      const off = (camping.x - HIGHWAY_X) * store.side;
+      return off > 12.6 && off < 30.4 && Math.abs(camping.z - store.z) < 8.2;
+    });
+    const ambientSceneTarget =
+      journey.stage === 'none' || inHomeInterior || inStoreInterior ||
+      state.mode === 'cabin' || state.mode === 'tent'
+        ? 0
+        : 1;
     audio.updateAmbient(
       dt,
       state.mode === 'driving',
@@ -7245,7 +7441,9 @@ async function bootstrap(): Promise<void> {
       atmosphere.windBoost,
       state.mode === 'cabin',
       atmosphere.nightFactor,
-      isPlayingGuitar
+      isPlayingGuitar,
+      ambientSceneTarget,
+      engineOn
     );
     audio.updateCabinAndBikeAudio(
       dt,
@@ -7287,6 +7485,7 @@ async function bootstrap(): Promise<void> {
         };
         const labels: Record<string, string> = {
           stand: '🛋 從沙發跳起來',
+          'tv:intro': '📺 看麥力寶介紹影片',
           'dest:beach': '🏖 去海邊金黃沙灘',
           'dest:mountain': '⛰ 去山上山頂營地',
           load: '🧳 放上車',
@@ -7294,7 +7493,7 @@ async function bootstrap(): Promise<void> {
           'door:passenger': '🚪 開門坐上副駕',
           'door:cabin': '🚪 打開側滑門進車廂',
         };
-        if (journey.stage !== 'living') touchActions.push({
+        if (journey.stage !== 'living' || aim.id === 'tv:intro') touchActions.push({
           id: 'journey_interact',
           label: aim.id.startsWith('take:') ? `🙌 取用${journeyItemDef(aim.id.slice(5))?.label ?? '器材'}放上車` : aim.id.startsWith('buy:') ? `🛒 ${aim.label}` : aim.id.startsWith('shop:') ? '🧾 櫃檯結帳買東西' : aim.id === 'cafe:sit' ? '☕ 坐吧台喝咖啡' : aim.id.startsWith('dest:') ? destinationDef(aim.id.slice(5)).tag : labels[aim.id] ?? '互動',
           variant: 'primary',
@@ -7367,6 +7566,16 @@ async function bootstrap(): Promise<void> {
             operateDashboardAim();
           },
         });
+      }
+      if (Math.abs(van.speed) < 1.2 && autopilot.status !== 'driving') {
+        touchActions.push({
+          id: 'engine_key',
+          label: engineOn ? '🔑 熄火' : '🔑 發動引擎',
+          variant: 'secondary',
+          onPress: () => { toggleEngine(); },
+        });
+        if (!dashAim && !parkedStore) promptAction = () => { toggleEngine(); };
+        promptText += engineOn ? '・🔑 引擎運轉中' : '・🔑 已熄火，點鑰匙發動';
       }
       touchActions.push({
         id: 'autopilot_settings',
@@ -8307,8 +8516,8 @@ async function bootstrap(): Promise<void> {
 
     // 開車時：每幀同步方向燈／煞車燈狀態到底部列，餵即時資訊給儀表板與 CarPlay，
     // 方向燈每亮一下輕響一聲繼電器「答」。
-    if (state.mode === 'driving') {
-      syncSignalState();
+    if (state.mode === 'driving' || state.mode === 'passenger' || carplayUI.isOpen() || carplayUI.isRemoteConnected()) {
+      if (state.mode === 'driving') syncSignalState();
       feedClusterInfo();
       if (van.blinkOn !== prevBlinkOn) {
         if (van.blinkOn) audio.playTurnTick();
@@ -8317,6 +8526,7 @@ async function bootstrap(): Promise<void> {
     }
 
     currentPromptAction = promptText ? promptAction : null;
+    lastPromptText = promptText ?? '';
     updateHeroes(dt);
     syncJourneyState();
     touchControls.update(state.mode, touchActions);
@@ -8425,6 +8635,8 @@ async function bootstrap(): Promise<void> {
       hud.update(state, atmosphere.getPresetLabel(), atmosphere.getWeatherIcon(), audio.isAmbientMuted(), null, atmosphere.nightFactor, touchControls.isEnabled(), audio.isMusicMuted());
       renderer.render(scene, camera);
     },
+    toggleFog() { const on = atmosphere.toggleFog(); const b=document.getElementById('btn-fog'); if(b) b.textContent = on ? '🌫 霧氣：開' : '🌫 霧氣：關'; return on; },
+    getFogInfo: () => ({ enabled: atmosphere.fogEnabled, density: atmosphere.fog.density, mist: atmosphere.mistIntensity }),
     cycleWeather() {
       const nextW = atmosphere.cycleWeather();
       state.weather = nextW;
@@ -8576,10 +8788,12 @@ async function bootstrap(): Promise<void> {
       inside: inHomeParking(van.x, van.z),
     }),
     payHomeParkingFee: () => payHomeParkingFee(),
+    getEngineOn: () => engineOn,
+    toggleEngine: () => { toggleEngine(); return engineOn; },
     getPaidParking: () => PAID_PARKING_LOTS.map((lot) => ({
       id: lot.id, name: lot.name, inside: inPaidLot(lot, van.x, van.z, van.y),
       attractionDist: Number(paidLotAttractionDist(lot).toFixed(1)),
-      session: !!paidSessions.get(lot.id), paid: paidSessions.get(lot.id)?.paid ?? null,
+      session: !!paidSessions.get(lot.id), paid: paidSessions.get(lot.id)?.paid ?? null, chargeable: paidSessions.get(lot.id)?.chargeable ?? null,
       feeDue: paidFeeDue(lot), total: paidTotal(lot),
       chargeKwh: Number((paidSessions.get(lot.id)?.chargeKwh ?? 0).toFixed(2)),
       chargingStallId: paidSessions.get(lot.id)?.chargingStallId ?? null,
@@ -8609,7 +8823,10 @@ async function bootstrap(): Promise<void> {
     getCarPlayPower: () => van.carplayPowerOn,
     openCarPlayRemote: () => { openCarPlay('music'); carplayUI.openRemote(); return carplayUI.remoteInfo(); },
     getCarPlayRemoteInfo: () => carplayUI.remoteInfo(),
-    getPerfInfo: () => ({ pixelRatio, pixelRatioCap, fps: Math.round(perfFps) }),
+    // 診斷：模擬 iPad 貼圖上傳失敗（移除所有 map），驗證平面保險色不整片黑
+    debugStripMaps: () => { const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; let n = 0; scene.traverse((o) => { const mesh = o as THREE.Mesh; const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]; for (const m of mats) { const sm = m as THREE.MeshStandardMaterial; if (sm && sm.map) { sm.map = black; sm.needsUpdate = true; n++; } } }); return n; },
+    getCoastalLifeInfo: () => ({ ...coastalLife.getInfo(), ecology: roadsideEcology.getInfo() }),
+    getPerfInfo: () => ({ pixelRatio, pixelRatioCap, fps: Math.round(perfFps), textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, programs: renderer.info.programs?.length ?? 0, visiblePointLights: lightBudgetStats.points, visibleSpotLights: lightBudgetStats.spots }),
     setCarPlayPower: (on: boolean) => van.setCarPlayPower(on),
     cancelAutopilot: () => cancelAutopilot(),
     closeCarPlay: () => carplayUI.close(),
@@ -8739,9 +8956,76 @@ async function bootstrap(): Promise<void> {
     }
     lastFrameAt = now;
   };
+  // 燈光預算（2026-12-21 材質消失根治）：全場常駐約 16 盞 PointLight
+  // ＋3 Spot，每個 MeshStandardMaterial fragment 都要跑全部燈光，
+  // 是 iPad tile GPU 與 shader 重編的主要壓力。每 0.4 秒只保留
+  // 「有強度、離鏡頭夠近、最近的 8 點光＋3 聚光」進 shader；
+  // 遠處商店／車庫／隧道／車廂燈熄滅（visible=false），接近時
+  // 自動恢復。強度 0 的燈（吊燈／閱讀燈／大燈未開）不佔 shader。
+  let budgetLights: (THREE.PointLight | THREE.SpotLight)[] = [];
+  let lightBudgetAt = 0;
+  let lightCollectAt = 0;
+  const lightWorldPos = new THREE.Vector3();
+  const applyLightBudget = (now: number): void => {
+    if (now < lightBudgetAt) return;
+    lightBudgetAt = now + 400;
+    if (now >= lightCollectAt || budgetLights.length === 0) {
+      lightCollectAt = now + 10000;
+      budgetLights = [];
+      scene.traverse((o) => {
+        if (o instanceof THREE.PointLight || o instanceof THREE.SpotLight) budgetLights.push(o);
+      });
+    }
+    const scored = budgetLights.map((light) => {
+      light.getWorldPosition(lightWorldPos);
+      const dist = lightWorldPos.distanceTo(camera.position);
+      const reach = Math.max(30, (light.distance || 20) * 2.4);
+      return { light, dist, want: light.intensity > 0.01 && dist < reach };
+    });
+    // 可見燈「數量」必須恆定（2026-12-21 Mo 海岸公路卡幾秒）：
+    // visible 燈數一變，Three 就重編所有材質 shader，行駛中每
+    // 0.4 秒切換進出範圍的燈造成週期性數秒停頓。改為永遠保持
+    // 最近 8 點光＋3 聚光 visible（想要的優先、不足用最近的補滿，
+    // 強度 0／遠處燈不影響畫面），shader 燈數不再變動。
+    let points = 0;
+    let spots = 0;
+    const ranked = scored.sort((a, b) =>
+      (Number(b.want) - Number(a.want)) || (a.dist - b.dist));
+    for (const e of ranked) {
+      if (e.light instanceof THREE.SpotLight) { e.light.visible = spots < 3; if (e.light.visible) spots++; }
+      else { e.light.visible = points < 8; if (e.light.visible) points++; }
+    }
+    lightBudgetStats.points = points;
+    lightBudgetStats.spots = spots;
+  };
+  window.setInterval(() => applyLightBudget(performance.now()), 500);
+  // 載入／卡頓轉圈（2026-12-21 Mo）：首幀渲染後隱藏全屏載入；
+  // 之後幀間隔 >400ms（GLB 下載解碼、shader 編譯）顯示右下小
+  // 徽章，連續順暢 20 幀自動消失，不擋操作（pointer-events none）。
+  const spinnerEl = document.getElementById('loading-spinner');
+  const spinnerText = document.getElementById('loading-spinner-text');
+  let spinnerFrames = 0;
+  let spinnerLastAt = performance.now();
+  // interval 監看（主執行緒卡住時 interval 也會延後，恢復後第一
+  // 時間顯示；卡住期間 CSS 轉圈動畫由合成器繼續轉，不會凍結）
+  window.setInterval(() => {
+    if (!spinnerEl) return;
+    const gap = performance.now() - spinnerLastAt;
+    if (spinnerFrames >= 3 && gap > 400) {
+      if (spinnerText) spinnerText.textContent = '載入中，請稍等…';
+      spinnerEl.classList.add('mini');
+      spinnerEl.classList.remove('hidden');
+    } else if (spinnerFrames >= 3 && gap <= 400 && spinnerEl.classList.contains('mini')) {
+      spinnerEl.classList.add('hidden');
+    }
+  }, 200);
   const animate = (now: number) => {
     requestAnimationFrame(animate);
+    spinnerFrames++;
+    spinnerLastAt = now;
+    if (spinnerEl && spinnerFrames === 3) spinnerEl.classList.add('hidden');
     monitorPerf(now);
+    applyLightBudget(now);
     timer.update(now);
     const dt = Math.min(timer.getDelta(), 0.05);
     pollHardwareGamepad();

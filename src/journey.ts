@@ -4,6 +4,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GearType, Obstacle } from './types';
 import { attachParkedCar } from './parkedCars';
 import { PAID_PARKING_LOTS } from './parkingLots';
+import { normalizeImportedMaterial, normalizeImportedModel, prepareTextureForIPad } from './materialFallback';
+import { applyWindSway } from './vegetation';
 import {
   CONNECTOR_LENGTH, CONNECTOR_MERGE_ARC, CONNECTOR_RAIL_OFFSET, CONNECTOR_SOUTH_ARC,
   connectorHeightAtArc, getConnectorPointAtArc, getConnectorProgress,
@@ -99,6 +101,9 @@ export const HIGHWAY_STORES: HighwayStoreDef[] = [
     signBg: '#1c1f24', stripes: ['#c89b6d'], signFg: '#ffd9a0', accent: 0x2b2f36,
     kind: 'cafe', products: CAFE_PRODUCTS },
 ];
+// 吧台檯面靠公路邊緣 u=12.85；椅心/坐姿根節點必須在檯面外，
+// 否則軀幹會穿過檯面與吧台融為一體（2026-12-21 Mo 截圖）。
+export const CAFE_STOOL_U = 12.58; // 椅心在檯面東緣外 0.27m：軀幹不穿檯、手杯落在檯面上（2026-12-21）
 export const storeProductPos = (store: HighwayStoreDef, i: number): THREE.Vector3 => {
   if (store.kind === 'cafe')
     return new THREE.Vector3(HIGHWAY_X + store.side * 13.6, JOURNEY_FLOOR_Y + 1.35, store.z - 3.6 + i * 2.4);
@@ -369,7 +374,7 @@ function box(
   if (opts.emissive !== undefined && !Array.isArray(material)) {
     const sm = material as THREE.MeshStandardMaterial;
     sm.emissive = new THREE.Color(opts.emissive);
-    sm.emissiveIntensity = 0.55;
+    sm.emissiveIntensity = 0.30;
   }
   m.position.set(x, y, z);
   m.rotation.set(opts.rx ?? 0, opts.ry ?? 0, opts.rz ?? 0);
@@ -476,7 +481,7 @@ function canvasTexture(
   draw(c.getContext('2d')!, w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   if (repeat) {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
@@ -1100,7 +1105,7 @@ function parkingSignTexture(lines: string[], bg: string): THREE.CanvasTexture {
     ctx.fillText(line, c.width / 2, c.height * (i + 0.5) / lines.length, c.width - 60);
   });
   const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 2;
   return tex;
 }
 function parkingPlaque(parent: THREE.Object3D, text: string, w: number, h: number,
@@ -1573,6 +1578,25 @@ export class JourneySystem {
   private garageDoorCloseWait = 0;
   public doorOpening = false;
   private tvScreen: THREE.Mesh;
+  /** 客廳電視介紹影片（2026-12-20 Mo）：進客廳就在電視上靜音循環播放；
+   *  觸控電視放大到第一人稱眼前（不要全螢幕），放大後預設仍靜音，
+   *  是否開聲音由使用者按「開聲音」決定；關閉回客廳續靜音循環。 */
+  private tvVideoEl: HTMLVideoElement | null = null;
+  private tvPanelEl: HTMLDivElement | null = null;
+  private tvPlayBtnEl: HTMLButtonElement | null = null;
+  private tvSoundBtnEl: HTMLButtonElement | null = null;
+  private tvVolumeEl: HTMLInputElement | null = null;
+  private tvStatusEl: HTMLDivElement | null = null;
+  private tvTextureAttached = false;
+  /** 電視本體用 CanvasTexture 逐格畫影片畫面：面板隱藏時 VideoTexture
+   *  在部分瀏覽器（尤其 iPad）不送畫格會黑屏，手動 drawImage 較可靠。 */
+  private tvCanvas: HTMLCanvasElement | null = null;
+  private tvCanvasCtx: CanvasRenderingContext2D | null = null;
+  private tvCanvasTexture: THREE.CanvasTexture | null = null;
+  private tvFrameTimer = 0;
+  private tvLastDrawnTime = -1;
+  private tvTmpVec = new THREE.Vector3();
+  public tvVideoOpen = false;
   private checklistEl: HTMLDivElement;
   private gearSelectionEl: HTMLDivElement;
   /** 點客廳男女主角橢圓按鈕跳出的服飾勾選選單（2026-12-15 Mo）。 */
@@ -1599,6 +1623,8 @@ export class JourneySystem {
   /** 營地聯絡小路：常駐顯示，營地回望也看得到路接進來（不隨 stage 隱藏）。 */
   private connectorGroup: THREE.Group | null = null;
   private connectorSignPosts: { x: number; z: number }[] = [];
+  /** 公路東側海面／濕沙泡沫波紋 shader 時間 uniform（無貼圖）。 */
+  private shoreTime = { value: 0 };
   private connectorTreeObstacles: { x: number; z: number }[] = [];
   private focusX = GARAGE_CENTER.x;
   private focusZ = 0;
@@ -1610,6 +1636,7 @@ export class JourneySystem {
   /** 購物籃（storeId -> 商品id -> 數量）：白點/選單先加籃，櫃檯結帳才入庫存。 */
   public carts = new Map<string, Map<string, number>>();
   private lastReceipt = '';
+  private lastReceiptStore: string | null = null;
   private storeSignMats: THREE.MeshStandardMaterial[] = [];
   private robotWaveArm: THREE.Group | null = null;
   private brewArm: THREE.Group | null = null;
@@ -1629,12 +1656,29 @@ export class JourneySystem {
   public familyMartModelMeshes = 0;
   /** 7-Eleven GLB 已載入的 mesh 數（合併材質後約 15），供驗證。 */
   public sevenModelMeshes = 0;
+  /** 商店 GLB 分段載入狀態：遠店卸載釋放貼圖，避免新場景累積壓垮 iPad 材質。 */
+  private storeGlbLoaders = new Map<string, () => Promise<void>>();
+  private storeGlbLoaded = new Map<string, THREE.Group>();
+  private storeGlbLoading = new Set<string>();
+  private storeGlbGeneration = new Map<string, number>();
   /** 家前停車場收費閘門欄杆（完整跨開口，車靠近自動往上抬）。 */
   private homeGateArm: THREE.Group | null = null;
   public homeGateOpen01 = 0;
   /** 出場未繳費時 main 鎖住閘門不抬起短桿（2026-12-17 Mo：離開要繳費）。 */
   public homeGateHold = false;
   public coffeeArmCount = 0;
+  /** MAZY 機器人只載入一份 geometry/texture，咖啡吧台與兩店店員 clone 共用。 */
+  private mazyRobotPromise: Promise<THREE.Group> | null = null;
+  private loadMazyRobot(): Promise<THREE.Group> {
+    if (!this.mazyRobotPromise) {
+      this.mazyRobotPromise = new GLTFLoader().loadAsync('assets/models/mazy_robot.glb')
+        .then((gltf) => {
+          normalizeImportedModel(gltf.scene, { preserveColor: true, emissiveIntensity: 0.16 });
+          return gltf.scene as THREE.Group;
+        });
+    }
+    return this.mazyRobotPromise.then((scene) => scene.clone(true) as THREE.Group);
+  }
   /** 客廳茶几咖啡杯的熱氣（2026-12-14 Mo：咖啡色液面＋冒熱氣）。 */
   private livingCoffeeSteams: { sprite: THREE.Sprite; phase: number; x: number; y: number; z: number }[] = [];
 
@@ -1740,19 +1784,70 @@ export class JourneySystem {
       '@media (max-width:600px){#journey-outfit-selection{top:auto;bottom:12px;transform:translateX(-50%);max-height:82vh}}';
     document.head.appendChild(outfitStyle);
     // 返回上一步：客廳目的地階段回個人裝備，車庫裝車階段回器材清單；不彈第二層選單。
+    // 2026-12-21 Mo：不要再壓住左側麥力寶訊息框；固定最右上角只留返回圖示，
+    // rollover／鍵盤 focus 才顯示「回上個設定」，觸控第一次點先顯示說明、再點才返回。
     this.reselectBtnEl = document.createElement('button');
     this.reselectBtnEl.id = 'journey-reselect-btn';
     this.reselectBtnEl.type = 'button';
-    this.reselectBtnEl.textContent = '↩ 返回上一步';
-    this.reselectBtnEl.setAttribute('aria-label', '直接返回上一個選單');
+    this.reselectBtnEl.innerHTML =
+      '<span aria-hidden="true">↩</span>' +
+      '<span id="journey-reselect-tooltip" role="tooltip">回上個設定</span>';
+    this.reselectBtnEl.setAttribute('aria-label', '回上個設定');
+    this.reselectBtnEl.setAttribute('aria-describedby', 'journey-reselect-tooltip');
     this.reselectBtnEl.style.cssText =
-      'position:fixed;right:max(20px,env(safe-area-inset-right));top:132px;z-index:54;display:none;' +
-      'min-height:48px;padding:10px 18px;border-radius:999px;border:1.5px solid #000000;' +
-      'background:transparent;color:#ffffff;font:800 16px "PingFang TC","Microsoft JhengHei",sans-serif;' +
-      'box-shadow:none;text-shadow:0 1px 4px rgba(0,0,0,0.65);cursor:pointer;touch-action:manipulation';
-    this.reselectBtnEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+      'position:fixed;right:max(10px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));z-index:54;display:none;' +
+      'width:clamp(44px,calc((100dvh - 54px) / 10),54px);height:clamp(44px,calc((100dvh - 54px) / 10),54px);' +
+      'align-items:center;justify-content:center;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,0.92);' +
+      'background:transparent;color:#ffffff;font:800 clamp(22px,3dvh,28px)/1 "PingFang TC","Microsoft JhengHei",sans-serif;' +
+      'box-shadow:none;text-shadow:0 1px 4px rgba(0,0,0,0.65);cursor:pointer;touch-action:manipulation;overflow:visible;' +
+      'backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)';
+    const reselectStyle = document.createElement('style');
+    reselectStyle.id = 'journey-reselect-style';
+    reselectStyle.textContent =
+      '#journey-reselect-btn:hover,#journey-reselect-btn:focus-visible,#journey-reselect-btn:active{background:rgba(255,255,255,0.22)}' +
+      '#journey-reselect-tooltip{position:absolute;right:calc(100% + 8px);top:50%;transform:translate(4px,-50%);' +
+      'padding:7px 11px;border-radius:999px;border:1.5px solid rgba(255,255,255,0.88);' +
+      'background:rgba(20,32,28,0.82);color:#fff6e0;font:700 14px/1.25 "PingFang TC","Microsoft JhengHei",sans-serif;' +
+      'white-space:nowrap;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .14s ease,transform .14s ease,visibility .14s}' +
+      '#journey-reselect-btn:hover #journey-reselect-tooltip,' +
+      '#journey-reselect-btn:focus-visible #journey-reselect-tooltip,' +
+      '#journey-reselect-btn.tooltip-visible #journey-reselect-tooltip{' +
+      'opacity:1;visibility:visible;transform:translate(0,-50%)}';
+    document.head.appendChild(reselectStyle);
+    let touchTooltipArmed = false;
+    let suppressTouchClick = false;
+    let touchTooltipTimer: number | null = null;
+    this.reselectBtnEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        if (!touchTooltipArmed) {
+          touchTooltipArmed = true;
+          suppressTouchClick = true;
+          this.reselectBtnEl.classList.add('tooltip-visible');
+          if (touchTooltipTimer !== null) window.clearTimeout(touchTooltipTimer);
+          touchTooltipTimer = window.setTimeout(() => {
+            touchTooltipArmed = false;
+            this.reselectBtnEl.classList.remove('tooltip-visible');
+            touchTooltipTimer = null;
+          }, 4000);
+        } else {
+          suppressTouchClick = false;
+        }
+      }
+    });
     this.reselectBtnEl.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
-    this.reselectBtnEl.addEventListener('click', (e) => { e.stopPropagation(); this.returnToPreviousStep(); });
+    this.reselectBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (suppressTouchClick) {
+        suppressTouchClick = false;
+        return;
+      }
+      touchTooltipArmed = false;
+      this.reselectBtnEl.classList.remove('tooltip-visible');
+      if (touchTooltipTimer !== null) window.clearTimeout(touchTooltipTimer);
+      touchTooltipTimer = null;
+      this.returnToPreviousStep();
+    });
     document.body.appendChild(this.reselectBtnEl);
     // 便利商店購物選單（白點指櫃檯開啟，商品也可白點直接買）。
     this.shopEl = document.createElement('div');
@@ -1780,7 +1875,326 @@ export class JourneySystem {
       'position:fixed;inset:0;background:#101613;opacity:0;pointer-events:none;' +
       'transition:opacity 0.38s ease;z-index:60';
     document.body.appendChild(this.fadeEl);
+    this.buildTvVideoPanel();
     this.applyVisibility();
+  }
+
+  // ---------- 客廳電視介紹影片 ----------
+  private buildTvVideoPanel(): void {
+    const panel = document.createElement('div');
+    panel.id = 'journey-tv-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', '我要趣露營介紹影片');
+    // 放大到第一人稱眼前但不要全螢幕：四周留客廳可見（Mo 2026-12-20）。
+    // 2026-12-21 Mo：影片仍卡、面板佔比太大——再壓到約 1/3 螢幕寬，
+    // 邊框／陰影也縮小，減少 iPad 每格合成面板的面積與模糊範圍。
+    panel.style.cssText =
+      'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:58;display:block;' +
+      'width:min(430px,84vw,calc((100vh - 64px) * 16 / 9));' +
+      'background:rgba(10,16,14,0.96);border:2px solid rgba(255,240,200,0.85);border-radius:14px;' +
+      'box-shadow:0 8px 24px rgba(0,0,0,0.45);overflow:hidden;' +
+      'font:700 14px/1.4 "PingFang TC","Microsoft JhengHei",sans-serif;color:#fff6e0';
+    const video = document.createElement('video');
+    video.id = 'journey-tv-video';
+    video.src = 'assets/video/intro-mailibao.mp4';
+    video.preload = 'auto';
+    video.playsInline = true;
+    // 進客廳自動在電視上播放必須靜音（瀏覽器 autoplay 政策，iPad 亦然）；
+    // 聲音只在使用者於放大面板明確按「開聲音」後才開啟。
+    video.muted = true;
+    video.defaultMuted = true;
+    video.loop = true;
+    video.volume = 0.9;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('muted', '');
+    video.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;background:#000';
+    // 精簡控制列（2026-12-21 Mo）：面板下方只留小圖示按鈕壓到最小，
+    // 不用大按鈕和整行說明字佔比例；返回原電視用轉彎箭頭圖示。
+    const bar = document.createElement('div');
+    bar.id = 'journey-tv-bar';
+    bar.style.cssText = 'display:flex;align-items:center;gap:5px;padding:3px 6px;flex-wrap:nowrap';
+    const iconBtnCss =
+      'flex:0 0 auto;width:30px;height:30px;min-height:30px;padding:0;border-radius:999px;' +
+      'border:1.5px solid rgba(255,240,200,0.75);color:#fff6e0;' +
+      'font:800 13px/1 "PingFang TC","Microsoft JhengHei",sans-serif;' +
+      'cursor:pointer;touch-action:manipulation;display:flex;align-items:center;justify-content:center';
+    const playBtn = document.createElement('button');
+    playBtn.id = 'journey-tv-play';
+    playBtn.type = 'button';
+    playBtn.textContent = '⏸';
+    playBtn.title = '播放／暫停';
+    playBtn.setAttribute('aria-label', '播放或暫停介紹影片');
+    playBtn.style.cssText = iconBtnCss + ';background:rgba(46,158,123,0.9);color:#fff';
+    const soundBtn = document.createElement('button');
+    soundBtn.id = 'journey-tv-sound';
+    soundBtn.type = 'button';
+    soundBtn.textContent = '🔇';
+    soundBtn.title = '開聲音／靜音';
+    soundBtn.setAttribute('aria-pressed', 'false');
+    soundBtn.setAttribute('aria-label', '開啟或靜音介紹影片聲音');
+    soundBtn.style.cssText = iconBtnCss + ';background:rgba(255,246,224,0.16)';
+    const vol = document.createElement('input');
+    vol.id = 'journey-tv-volume';
+    vol.type = 'range';
+    vol.min = '0'; vol.max = '1'; vol.step = '0.05'; vol.value = '0.9';
+    vol.title = '音量';
+    vol.setAttribute('aria-label', '影片音量');
+    vol.style.cssText = 'flex:1 1 auto;min-width:40px;max-width:76px;height:22px;accent-color:#2e9e7b';
+    const status = document.createElement('div');
+    status.id = 'journey-tv-status';
+    status.textContent = '麥力寶介紹影片・靜音播放中';
+    status.setAttribute('aria-live', 'polite');
+    // 狀態只供輔助科技讀取，不在半尺寸面板下佔一整行字。
+    status.style.cssText =
+      'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap';
+    const closeBtn = document.createElement('button');
+    closeBtn.id = 'journey-tv-close';
+    closeBtn.type = 'button';
+    closeBtn.textContent = '↩';
+    closeBtn.title = '回到原來電視';
+    closeBtn.setAttribute('aria-label', '縮小回到原來電視');
+    closeBtn.style.cssText = iconBtnCss + ';margin-left:auto;background:transparent;font-size:17px';
+    bar.append(playBtn, soundBtn, vol, status, closeBtn);
+    panel.append(video, bar);
+    document.body.appendChild(panel);
+    this.tvPanelEl = panel;
+    this.tvVideoEl = video;
+    this.tvPlayBtnEl = playBtn;
+    this.tvSoundBtnEl = soundBtn;
+    this.tvVolumeEl = vol;
+    this.tvStatusEl = status;
+    this.setTvPanelVisible(false);
+    const sync = () => this.syncTvControls();
+    video.addEventListener('play', sync);
+    video.addEventListener('pause', sync);
+    video.addEventListener('ended', sync);
+    video.addEventListener('volumechange', sync);
+    // 影片資料就緒才把電視本體換成 VideoTexture（載入前保留原風景圖，不黑屏）；
+    // 若已在客廳，順勢確保靜音循環播放。
+    const onReady = () => {
+      this.attachTvVideoTexture();
+      if (!this.tvVideoOpen) this.ensureLivingTvPlayback();
+      sync();
+    };
+    video.addEventListener('loadeddata', onReady);
+    video.addEventListener('canplay', onReady);
+    playBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (video.paused || video.ended) {
+        if (video.ended) video.currentTime = 0;
+        // 播放／暫停不改變聲音選擇：靜音就靜音播，開了聲音才有聲。
+        void video.play().catch(sync);
+      } else video.pause();
+    });
+    soundBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (video.muted) {
+        if (video.volume <= 0) { video.volume = 0.9; vol.value = '0.9'; }
+        video.muted = false;
+        if (video.paused) void video.play().catch(sync);
+      } else {
+        video.muted = true;
+      }
+      sync();
+    });
+    vol.addEventListener('input', () => {
+      video.volume = Number(vol.value);
+      // 拉音量滑桿是使用者明確操作：拉到 >0 即開聲音，拉到 0 即靜音。
+      video.muted = video.volume <= 0;
+      sync();
+    });
+    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.closeTvVideo(); });
+    panel.addEventListener('pointerdown', (e) => e.stopPropagation());
+    panel.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    document.addEventListener('keydown', (e) => {
+      if (this.tvVideoOpen && e.key === 'Escape') this.closeTvVideo();
+    });
+    // 保險：若瀏覽器擋下進客廳的靜音 autoplay，使用者任何一次點按後
+    // 再試著讓客廳電視靜音循環（面板開著時不干預使用者的播放／聲音選擇）。
+    document.addEventListener('pointerdown', () => {
+      if (!this.tvVideoOpen && this.tvVideoEl?.paused) this.ensureLivingTvPlayback();
+    }, { passive: true });
+    sync();
+  }
+
+  private isLivingStage(): boolean {
+    return this.stage === 'sofa' || this.stage === 'living' || this.stage === 'returned';
+  }
+
+  /** 放大面板顯示／隱藏。隱藏時不 display:none，而是縮到 2px 近透明，
+   *  讓影片元素保持渲染、持續送畫格給客廳電視貼圖（iPad 黑屏保險）。 */
+  private setTvPanelVisible(open: boolean): void {
+    const panel = this.tvPanelEl;
+    if (!panel) return;
+    if (open) {
+      panel.style.width = 'min(430px,84vw,calc((100vh - 64px) * 16 / 9))';
+      panel.style.height = 'auto';
+      panel.style.left = '50%';
+      panel.style.top = '50%';
+      panel.style.transform = 'translate(-50%,-50%)';
+      panel.style.opacity = '1';
+      panel.style.pointerEvents = 'auto';
+      panel.style.border = '2px solid rgba(255,240,200,0.85)';
+      panel.style.boxShadow = '0 8px 24px rgba(0,0,0,0.45)';
+      panel.style.zIndex = '58';
+      panel.setAttribute('aria-hidden', 'false');
+    } else {
+      panel.style.width = '2px';
+      panel.style.height = '2px';
+      panel.style.left = '0';
+      panel.style.top = '0';
+      panel.style.transform = 'none';
+      panel.style.opacity = '0.01';
+      panel.style.pointerEvents = 'none';
+      panel.style.border = 'none';
+      panel.style.boxShadow = 'none';
+      panel.style.zIndex = '0';
+      panel.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  /** 把介紹影片貼到客廳電視本體（只貼一次，CanvasTexture 逐格更新）。 */
+  private attachTvVideoTexture(): void {
+    if (this.tvTextureAttached || !this.tvScreen || !this.tvVideoEl) return;
+    if (this.tvVideoEl.readyState < 2) return;
+    const canvas = document.createElement('canvas');
+    // 電視本體在畫面中不大：384x216 足夠，逐格上傳量再比 480x270 少約 36%
+    // （2026-12-21 Mo 影片仍卡，繼續壓解碼／貼圖／合成負擔）。
+    canvas.width = 384;
+    canvas.height = 216;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'low';
+    this.tvCanvas = canvas;
+    this.tvCanvasCtx = ctx;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    // 逐格更新的貼圖不產生 mipmap：每格 needsUpdate 都重建 mipmap 是 iPad 卡頓主因之一。
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    this.tvCanvasTexture = tex;
+    const m = this.tvScreen.material as THREE.MeshStandardMaterial;
+    m.map = tex; m.emissiveMap = tex; m.emissiveIntensity = 0.65; m.needsUpdate = true;
+    this.tvTextureAttached = true;
+    this.drawTvFrame();
+  }
+
+  /** 電視螢幕中心是否在鏡頭畫面內（含一點邊界餘裕）；不在就不更新貼圖。 */
+  private tvScreenInView(): boolean {
+    if (!this.tvScreen) return false;
+    this.tvTmpVec.setFromMatrixPosition(this.tvScreen.matrixWorld).project(this.camera);
+    return this.tvTmpVec.z > -1 && this.tvTmpVec.z < 1 &&
+      Math.abs(this.tvTmpVec.x) < 1.15 && Math.abs(this.tvTmpVec.y) < 1.15;
+  }
+
+  /** 把目前影片畫格畫到客廳電視貼圖。 */
+  private drawTvFrame(): void {
+    const video = this.tvVideoEl;
+    if (!video || !this.tvCanvas || !this.tvCanvasCtx || !this.tvCanvasTexture) return;
+    if (video.readyState < 2) return;
+    if (Math.abs(video.currentTime - this.tvLastDrawnTime) < 0.01) return; // 同一畫格不重畫/重傳
+    try {
+      this.tvCanvasCtx.drawImage(video, 0, 0, this.tvCanvas.width, this.tvCanvas.height);
+      this.tvLastDrawnTime = video.currentTime;
+      this.tvCanvasTexture.needsUpdate = true;
+    } catch {
+      // 畫格尚未可畫時略過，下一格再試，不讓電視邏輯中斷遊戲。
+    }
+  }
+
+  /** 同步放大面板的播放／聲音按鈕與狀態字。 */
+  private syncTvControls(): void {
+    const video = this.tvVideoEl;
+    if (!video) return;
+    if (this.tvPlayBtnEl) {
+      this.tvPlayBtnEl.textContent = video.paused || video.ended ? '▶' : '⏸';
+    }
+    if (this.tvSoundBtnEl) {
+      this.tvSoundBtnEl.textContent = video.muted ? '🔇' : '🔊';
+      this.tvSoundBtnEl.setAttribute('aria-pressed', String(!video.muted));
+    }
+    if (this.tvStatusEl) {
+      this.tvStatusEl.textContent = video.ended
+        ? '播完了'
+        : video.paused
+          ? '已暫停'
+          : video.muted
+            ? '麥力寶介紹影片・靜音播放中'
+            : '麥力寶介紹影片・聲音開啟';
+    }
+  }
+
+  /** 在客廳且面板未開：電視本體靜音循環播放介紹影片。 */
+  private ensureLivingTvPlayback(): void {
+    const video = this.tvVideoEl;
+    if (!video || this.tvVideoOpen || !this.isLivingStage()) return;
+    video.loop = true;
+    video.muted = true;
+    this.attachTvVideoTexture();
+    if (video.ended) video.currentTime = 0;
+    if (video.paused) void video.play().catch(() => this.syncTvControls());
+    this.drawTvFrame();
+    this.syncTvControls();
+  }
+
+  /** 離開客廳：關面板、靜音並暫停，不在車庫／路上繼續播。 */
+  private suspendTvVideo(): void {
+    this.tvVideoOpen = false;
+    this.setTvPanelVisible(false);
+    if (this.tvVideoEl) {
+      this.tvVideoEl.muted = true;
+      this.tvVideoEl.pause();
+    }
+    this.syncTvControls();
+  }
+
+  /** 觸控／白點點電視：放大到第一人稱眼前，預設仍靜音，聲音由使用者開。 */
+  public openTvVideo(): void {
+    if (!this.tvPanelEl || !this.tvVideoEl) return;
+    this.tvVideoOpen = true;
+    this.setTvPanelVisible(true);
+    const video = this.tvVideoEl;
+    video.loop = true;
+    video.muted = true;
+    if (video.volume <= 0) {
+      video.volume = 0.9;
+      if (this.tvVolumeEl) this.tvVolumeEl.value = '0.9';
+    }
+    if (video.ended) video.currentTime = 0;
+    this.attachTvVideoTexture();
+    this.syncTvControls();
+    void video.play().catch(() => this.syncTvControls());
+  }
+
+  /** 關閉放大面板回客廳：電視續靜音循環播放。 */
+  public closeTvVideo(): void {
+    this.tvVideoOpen = false;
+    this.setTvPanelVisible(false);
+    if (this.tvVideoEl) {
+      this.tvVideoEl.muted = true;
+      this.tvVideoEl.loop = true;
+    }
+    if (this.isLivingStage()) this.ensureLivingTvPlayback();
+    else this.tvVideoEl?.pause();
+    this.syncTvControls();
+  }
+
+  /** 直接觸控點到客廳電視螢幕範圍。 */
+  public pickTvAtPointer(camera: THREE.PerspectiveCamera, ndcX: number, ndcY: number): boolean {
+    if (this.stage !== 'sofa' && this.stage !== 'living' && this.stage !== 'returned') return false;
+    if (this.tvVideoOpen || this.selectionOpen || this.outfitOpen) return false;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const o = ray.ray.origin; const d = ray.ray.direction;
+    const planeZ = -4.845;
+    if (Math.abs(d.z) < 1e-5) return false;
+    const t = (planeZ - o.z) / d.z;
+    if (t < 0.2 || t > 14) return false;
+    const hx = o.x + d.x * t; const hy = o.y + d.y * t;
+    return Math.abs(hx - (HOME_CENTER.x - 3.6)) <= 1.3 &&
+      Math.abs(hy - (JOURNEY_FLOOR_Y + 1.58)) <= 0.78;
   }
 
   // ---------- 客廳 ----------
@@ -2941,18 +3355,86 @@ export class JourneySystem {
     road.position.set(HIGHWAY_X, fy + 0.02, (-44 + HIGHWAY_END_Z - 40) / 2);
     road.receiveShadow = true;
     g.add(road);
-    const grass = new THREE.Mesh(new THREE.PlaneGeometry(150, len), mat(0x77a86b, 1));
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(133, len), mat(0x77a86b, 1));
     grass.rotation.x = -Math.PI / 2;
-    grass.position.set(HIGHWAY_X - 52, fy - 0.04, midZ);
+    grass.position.set(HIGHWAY_X - 60.5, fy - 0.04, midZ); // 東緣 x212，不蓋沙灘浪線
     grass.receiveShadow = true;
     g.add(grass);
-    const sand = new THREE.Mesh(new THREE.PlaneGeometry(16, len), mat(0xf2d492, 1));
+    // 東側沙灘＋海面（2026-12-21 Mo：家→全家右側海景不能是平面死水）：
+    // 無貼圖 shader 泡沫／波紋——浪線 x≈226 洗岸泡沫帶隨時間推進、
+    // 近岸碎浪、遠海細波紋明暗、濕沙帶漸層；光照／霧／夜間仍由
+    // MeshStandardMaterial 處理，不加貼圖不增材質負擔。
+    const shoreMat = (color: number, rough: number, kind: 'sand' | 'sea') => {
+      const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: kind === 'sea' ? 0.08 : 0 });
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uShoreTime = this.shoreTime;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vShoreWorld;')
+          .replace('#include <begin_vertex>',
+            '#include <begin_vertex>\nvShoreWorld = (modelMatrix * vec4(position, 1.0)).xyz;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>
+            varying vec3 vShoreWorld;
+            uniform float uShoreTime;
+            float shoreHash(vec2 p) {
+              p = fract(p * vec2(123.34, 456.21));
+              p += dot(p, p + 45.32);
+              return fract(p.x * p.y);
+            }
+            float shoreNoise(vec2 p) {
+              vec2 i = floor(p); vec2 f = fract(p);
+              vec2 u = f * f * (3.0 - 2.0 * f);
+              return mix(mix(shoreHash(i), shoreHash(i + vec2(1, 0)), u.x),
+                         mix(shoreHash(i + vec2(0, 1)), shoreHash(i + vec2(1, 1)), u.x), u.y);
+            }`)
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            {
+              float shoreDist = vShoreWorld.x - 226.0; // <0 沙灘、>0 海
+              float n1 = shoreNoise(vec2(vShoreWorld.z * 0.34, shoreDist * 0.55 - uShoreTime * 0.16));
+              float n2 = shoreNoise(vec2(vShoreWorld.z * 0.09 + 7.0, shoreDist * 0.22 - uShoreTime * 0.07));
+              ${kind === 'sea' ? `
+              // 近岸淺色帶→遠海深色
+              diffuseColor.rgb = mix(vec3(0.16, 0.64, 0.58), diffuseColor.rgb,
+                smoothstep(0.0, 26.0, shoreDist));
+              // 細波紋明暗（多方向正弦，遠處淡出避免閃爍）
+              float ripple =
+                sin(vShoreWorld.z * 1.9 + vShoreWorld.x * 0.7 + uShoreTime * 1.5) * 0.5 +
+                sin(vShoreWorld.z * 3.7 - vShoreWorld.x * 1.6 - uShoreTime * 1.1) * 0.3 +
+                sin((vShoreWorld.z + vShoreWorld.x) * 6.3 + uShoreTime * 2.2) * 0.2;
+              diffuseColor.rgb *= 1.0 + ripple * 0.12 * (1.0 - smoothstep(35.0, 95.0, shoreDist));
+              // 洗岸泡沫：浪線附近週期推進，noise 打碎成蕾絲邊
+              float swash = sin(shoreDist * 0.85 - uShoreTime * 0.85 + sin(vShoreWorld.z * 0.1) * 1.7 + n2 * 2.2);
+              float wash = (1.0 - smoothstep(-1.5, 13.0, shoreDist)) * smoothstep(-0.2, 0.7, swash + n1 * 0.55);
+              float crestPos = 3.4 + sin(uShoreTime * 0.72 + vShoreWorld.z * 0.07) * 1.4 + (n2 - 0.5) * 1.8;
+              float crest = (1.0 - smoothstep(0.25, 1.7, abs(shoreDist - crestPos)))
+                * smoothstep(0.38, 0.72, n1 + n2 * 0.35);
+              float breakerLine = 1.0 - smoothstep(0.7, 2.6, abs(shoreDist - 9.0 - sin(vShoreWorld.z * 0.05 + uShoreTime * 0.35) * 1.8));
+              float breaker = breakerLine * smoothstep(0.55, 0.9, n2 + n1 * 0.28) * 0.75;
+              float foam = clamp(wash * 0.75 + crest * 0.9 + breaker, 0.0, 1.0);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.96, 0.91), foam * 0.92);
+              ` : `
+              // 濕沙帶：靠浪線漸深，浪花洗上沙面留泡沫蕾絲
+              float wet = smoothstep(-7.5, -0.5, shoreDist);
+              diffuseColor.rgb *= 1.0 - wet * 0.3;
+              float swash = sin(shoreDist * 0.85 - uShoreTime * 0.85 + sin(vShoreWorld.z * 0.1) * 1.7 + n2 * 2.2);
+              float lace = smoothstep(-2.6, -0.2, shoreDist) * smoothstep(0.25, 0.9, swash + n1 * 0.55);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97, 0.95, 0.9), lace * 0.55);
+              // 乾沙細紋明暗，避免整片純色
+              diffuseColor.rgb *= 1.0 + (n1 - 0.5) * 0.05;
+              `}
+            }`);
+      };
+      m.customProgramCacheKey = () => `highway-shore-${kind}`;
+      return m;
+    };
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(16, len), shoreMat(0xf6e3b4, 1, 'sand'));
     sand.rotation.x = -Math.PI / 2;
     sand.position.set(HIGHWAY_X + 13.5, fy - 0.02, midZ);
+    sand.receiveShadow = true;
     g.add(sand);
     const sea = new THREE.Mesh(
       new THREE.PlaneGeometry(120, len),
-      new THREE.MeshStandardMaterial({ color: 0x2e8fb8, roughness: 0.35, metalness: 0.1 })
+      shoreMat(0x0e7d9b, 0.3, 'sea')
     );
     sea.rotation.x = -Math.PI / 2;
     sea.position.set(HIGHWAY_X + 80, fy - 0.35, midZ);
@@ -2982,7 +3464,7 @@ export class JourneySystem {
     // 松樹（instanced）西側山坡＋東側零星
     const treeCount = 130;
     const trunkIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.1, 7), mat(0x6b4f30), treeCount);
-    const crownIM = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 3.1, 8), mat(0x3e7d4e), treeCount);
+    const crownIM = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 3.1, 8), (() => { const cm = mat(0x3e7d4e); applyWindSway(cm, 1.55, 0.05); return cm; })(), treeCount);
     const dummy = new THREE.Object3D();
     let seed = 7;
     const rand = () => {
@@ -3301,7 +3783,7 @@ export class JourneySystem {
       }
     }
     const trunkIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.1, 7), mat(0x6b4f30), treePts.length);
-    const crownIM = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 3.1, 8), mat(0x3e7d4e), treePts.length);
+    const crownIM = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 3.1, 8), (() => { const cm = mat(0x3e7d4e); applyWindSway(cm, 1.55, 0.05); return cm; })(), treePts.length);
     treePts.forEach((pt, i) => {
       const gy = getTerrainHeight(pt.x, pt.z);
       dummy.position.set(pt.x, gy + 0.55 * pt.s, pt.z);
@@ -3491,8 +3973,51 @@ export class JourneySystem {
     fence(178, -19.4, 0.1, 22.4);
     fence(190.2, -8.2, 24.4, 0.1);
     fence(190.2, -30.6, 24.4, 0.1);
-    // 東側南段圍籬移除：南下轉入掃掠必擦圍籬角，入口全寬開放
-    fence(202.4, -11.5, 0.1, 6.6);
+    // 東側圍籬北／南兩段完整封閉，只留閘門開口 z-22.2..-16.6
+    // （5.6m）。舊版南段整段移除使開口變 15.8m，16 段欄杆只跨
+    // 一半（Mo 2026-12-21 再指少一半）；進出路線對正閘門軸線
+    // z=-19.4 直行穿口，車身寬約 2.2m，兩側各有 1.7m 淨空。
+    fence(202.4, -12.4, 0.1, 8.4);
+    fence(202.4, -26.4, 0.1, 8.4);
+    // 停車場進出車道（Mo 2026-12-21）：閘門東行後彎向南，
+    // 正式連接海岸公路去程車道（x=208.35、公路 z=-44 起），
+    // 不再出場就壓草皮。瀝青帶寬 6.5m、雙邊線、中央虛線，
+    // 與家門口彎曲車道在東側交會成路口，靠右進出。
+    {
+      const lanePts: [number, number][] = [
+        [200.5, -19.4], [205, -19.4], [208.2, -20.2], [210, -23.5],
+        [210.2, -29], [209.6, -36], [208.8, -44], [208.35, -54],
+      ];
+      const ribbon = (halfW: number, y: number, color: number, offset = 0) => {
+        const pos: number[] = []; const idx: number[] = [];
+        lanePts.forEach(([px, pz], i) => {
+          const [qx, qz] = lanePts[Math.max(0, i - 1)];
+          const [rx, rz] = lanePts[Math.min(lanePts.length - 1, i + 1)];
+          let dx = rx - qx, dz = rz - qz;
+          const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+          const nx = -dz, nz = dx;
+          pos.push(px + nx * (offset - halfW), y, pz + nz * (offset - halfW));
+          pos.push(px + nx * (offset + halfW), y, pz + nz * (offset + halfW));
+          if (i > 0) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+        });
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(idx); geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, mat(color, 0.94));
+        mesh.receiveShadow = true; g.add(mesh);
+      };
+      ribbon(3.25, fy + 0.03, 0x565d66);
+      ribbon(0.09, fy + 0.05, 0xf5f0dc, -3.0);
+      ribbon(0.09, fy + 0.05, 0xf5f0dc, 3.0);
+      // 中央虛線（進出分向）與進場／出場地面字
+      for (let i = 1; i < lanePts.length - 1; i++) {
+        const [px, pz] = lanePts[i]; const [qx, qz] = lanePts[i + 1];
+        const dash = box(g, 0.16, 0.03, 1.6, (px + qx) / 2, fy + 0.05, (pz + qz) / 2, 0xf2c14e, { cast: false });
+        dash.rotation.y = Math.atan2(qx - px, qz - pz);
+      }
+      parkingGroundMark(g, '進場 ↓', 2.2, 0.8, 206.5, fy + 0.06, -17.6, Math.PI / 2, 'rgba(20,60,120,0.96)');
+      parkingGroundMark(g, '出場 ↑', 2.2, 0.8, 206.5, fy + 0.06, -21.2, Math.PI / 2, 'rgba(20,60,120,0.96)');
+    }
     // 收費閘門：機器在開口北側、欄杆完整跨開口往上抬（2026-12-20 Mo：少了一半）
     roundedBox(g, 0.55, 1.15, 0.45, 200.2, fy + 0.58, -14.2, 0xf2c14e, { radius: 0.06 });
     box(g, 0.4, 0.3, 0.05, 200.2, fy + 0.88, -13.96, 0x222831, { cast: false });
@@ -3500,11 +4025,12 @@ export class JourneySystem {
     const arm = new THREE.Group();
     arm.position.set(200.2, fy + 1.02, -14.2);
     g.add(arm);
-    // 完整跨過閘門開口（Mo 2026-12-20：欄杆少了一半）：機箱在
+    // 完整跨過閘門開口（Mo 2026-12-20：欄杆少了一半、再指少一段）：機箱在
     // 開口北側 z=-14.2，舊 7 段只到 z≈-17.9、剛進開口就斷掉；
-    // 14 段紅白桿到 z≈-21.5，橫跨開口 z-22.2..-16.6 幾乎全寬，
+    // 14 段桿尖 z≈-21.5 仍未抵開口南端 z=-22.2，看起來少一段；
+    // 16 段紅白桿到 z≈-22.5，完整橫跨開口 z-22.2..-16.6 全寬，
     // 開啟時整支往上抬（見 update 的 rotation.x）。
-    for (let i = 0; i < 14; i++)
+    for (let i = 0; i < 16; i++)
       box(arm, 0.09, 0.16, 0.52, 0, 0, -0.3 - i * 0.52, i % 2 ? 0xffffff : 0xe1251b, { cast: false });
     this.homeGateArm = arm;
     // 閘門牌雙立柱立在開口北側圍籬邊並北移（2026-12-19 Mo 卡
@@ -3657,7 +4183,7 @@ export class JourneySystem {
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
     const signMat = new THREE.MeshStandardMaterial({
-      map: signTex, roughness: 0.4, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.45,
+      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.16, // emissive 與貼圖解耦：貼圖失效不整片黑
     });
     this.storeSignMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.7, 13), signMat);
@@ -3892,7 +4418,7 @@ export class JourneySystem {
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
     const signMat = new THREE.MeshStandardMaterial({
-      map: signTex, roughness: 0.4, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.45,
+      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.16, // emissive 與貼圖解耦：貼圖失效不整片黑
     });
     this.storeSignMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.7, 11.5 * STORE_GLB_WIDE), signMat);
@@ -3973,97 +4499,108 @@ export class JourneySystem {
     {
       const posterTex = new THREE.TextureLoader().load(
         fm ? 'assets/textures/familymart_poster.jpg' : 'assets/textures/seven_poster.jpg');
-      posterTex.colorSpace = THREE.SRGBColorSpace;
-      posterTex.anisotropy = 4;
+      prepareTextureForIPad(posterTex);
       const pw = fm ? 1.9 : 3.2;
       const ph = fm ? 1.9 : 1.92;
       box(g, pw + 0.12, ph + 0.12, 0.06, dir * 3.2, 1.95, (fm ? 5.24 : -5.24) * STORE_GLB_WIDE, 0x2b2f36, { cast: false });
       const poster = new THREE.Mesh(
         new THREE.PlaneGeometry(pw, ph),
-        new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.55, emissive: 0xffffff, emissiveMap: posterTex, emissiveIntensity: 0.28, side: THREE.DoubleSide }),
+        new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.55, emissive: 0x8a8a8a, emissiveIntensity: 0.15, side: THREE.DoubleSide }),
       );
       poster.name = fm ? 'familymart-poster' : 'seven-poster';
       poster.position.set(dir * 3.2, 1.95, (fm ? 5.18 : -5.18) * STORE_GLB_WIDE); // 退離 GLB 側牆內面，避免被牆厚吞掉
       poster.rotation.y = fm ? Math.PI : 0;
       g.add(poster);
     }
-    // GLB 本體：Z-up 轉 Y-up、門面朝公路（+x），0.92 比例
-    void (async () => {
+    // GLB 本體分段載入（2026-12-21 Mo 材質反覆消失）：開場不再同時
+    // 常駐兩店 65 張貼圖；接近 300m 才載入、離開 430m 卸載釋放。
+    // 店殼／招牌／電動門／店員常駐，遠看不缺店，近店材質資源只給一店。
+    this.storeGlbLoaders.set(store.id, async () => {
+      const generation = (this.storeGlbGeneration.get(store.id) ?? 0) + 1;
+      this.storeGlbGeneration.set(store.id, generation);
       try {
         const gltf = await new GLTFLoader().loadAsync(fm ? 'assets/models/familymart_store.glb' : 'assets/models/seven_store.glb');
+        if (this.storeGlbGeneration.get(store.id) !== generation) {
+          this.disposeStoreGlb(gltf.scene);
+          return;
+        }
         const outer = new THREE.Group();
         outer.name = fm ? 'familymart-glb' : 'seven-glb';
         outer.position.set(-dir * 3.28, 0.02, 0);
         outer.rotation.y = dir * Math.PI / 2;
-        // 寬度放大讓走道可走（Mo：太擠第三人稱走動困難）；local x 對應店寬
         outer.scale.set(0.92 * STORE_GLB_WIDE, 0.92, 0.92);
         const model = gltf.scene;
         model.rotation.x = -Math.PI / 2;
-        let meshes = 0;
+        const info = normalizeImportedModel(model, {
+          doubleSide: true, roughness: 0.68, emissiveIntensity: 0.18, maxMetalness: 0,
+        });
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
-          meshes++;
-          // 店內 GLB 不投射太陽陰影：屋頂＋貨架自陰影在 iPad 上會把
-          // 整店壓成黑面；仍接收外來陰影，靠室內燈＋貼圖自發光判讀。
           mesh.castShadow = false;
           mesh.receiveShadow = true;
-          // 細緻貼圖（2026-12-17 重繪 256px 商品標籤／地板／金屬紋理）：
-          // 各向異性過濾讓斜看貨架商品紋理不糊成色塊
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const m of mats as THREE.MeshStandardMaterial[]) {
-            // Mo 自製 GLB 多為單面材質；店內看貨架背面／牆內面時不可消失
-            m.side = THREE.DoubleSide;
-            // 材質全黑根因（2026-12-17 Mo：7-Eleven 全黑、櫥櫃黑）：
-            // enhanced GLB 所有材質 metallicFactor=1 且帶 metallicRoughness
-            // 貼圖，場景無環境反射圖時金屬面只剩黑。依材質名校正：
-            // 只有 metal 給低金屬度，其餘非金屬；移除金屬粗糙貼圖避免
-            // 再次乘黑；貼圖同時作低強度自發光保險，iPad 光照失效也不全黑。
-            const isGlass = (m.name ?? '').startsWith('glass_') || m.transparent;
-            // iPad 回歸根因：兩店各 31–34 種材質、每種 base+normal+MR
-            // 三張圖，加上全場大量點光源，Safari 很容易讓店內材質
-            // 變黑／只剩灰塊。店內尺度看不出法線細節，全部拿掉
-            // normal/MR，只保留 baseColor；金屬度一律 0，避免無反射黑面。
-            m.metalness = 0;
-            m.roughness = isGlass ? 0.28 : 0.68;
-            m.metalnessMap = null;
-            m.roughnessMap = null;
-            m.normalMap = null;
-            m.aoMap = null;
-            if (m.map) {
-              m.map.colorSpace = THREE.SRGBColorSpace;
-              m.map.anisotropy = 4; m.map.needsUpdate = true;
-              // 保險色必須與貼圖解耦（2026-12-20 Mo：店內又全黑）：
-              // 舊版 emissiveMap 用同一張貼圖，iPad 貼圖上傳失敗時
-              // 漫反射與自發光一起黑。材質名尾碼就是原始 RGB
-              // （product_210_45_45），拿它作平面自發光底色；貼圖
-              // 正常時標籤細節由漫反射呈現，貼圖失效時至少保留
-              // 商品／貨架本身的顏色，永遠不整片黑。
-              const rgb = /_(\d+)_(\d+)_(\d+)$/.exec(m.name ?? '');
-              const fallback = rgb
-                ? new THREE.Color(Number(rgb[1]) / 255, Number(rgb[2]) / 255, Number(rgb[3]) / 255)
-                : new THREE.Color(0xd8d3c8);
-              m.emissive = fallback;
-              m.emissiveMap = null;
-              m.emissiveIntensity = isGlass ? 0.05 : 0.34;
-              m.envMapIntensity = 0.35;
-              m.color.setHex(0xffffff);
-            } else if (!isGlass) {
-              // 無貼圖材質（屋頂／簷板／貨架骨架）同樣自發光保險，
-              // 不靠太陽／室內燈，晨霧與陰影下不整片黑。
-              m.emissive = m.color.clone();
-              m.emissiveIntensity = 0.55;
-            }
-            m.needsUpdate = true;
+            if ((m.name ?? '').startsWith('glass_') || m.transparent) m.emissiveIntensity = 0.03;
+            else if (!m.map) m.emissiveIntensity = 0.30;
           }
         });
         outer.add(model);
         g.add(outer);
-        if (fm) this.familyMartModelMeshes = meshes; else this.sevenModelMeshes = meshes;
+        this.storeGlbLoaded.set(store.id, outer);
+        if (fm) this.familyMartModelMeshes = info.meshes; else this.sevenModelMeshes = info.meshes;
       } catch (err) {
         console.error(`[journey] ${store.shortName} GLB 載入失敗`, err);
       }
-    })();
+    });
+  }
+
+  private disposeStoreGlb(root: THREE.Object3D): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      geometries.add(mesh.geometry);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) if (m) materials.add(m);
+    });
+    for (const geo of geometries) geo.dispose();
+    for (const m of materials) {
+      const sm = m as THREE.MeshStandardMaterial;
+      sm.map?.dispose();
+      sm.emissiveMap?.dispose();
+      sm.normalMap?.dispose();
+      sm.metalnessMap?.dispose();
+      sm.roughnessMap?.dispose();
+      sm.aoMap?.dispose();
+      m.dispose();
+    }
+  }
+
+  /** 依玩家／車焦點載入近店、卸載遠店；applyVisibility 每段距離呼叫。 */
+  private updateStoreGlbLifecycle(): void {
+    for (const store of HIGHWAY_STORES) {
+      if (store.kind !== 'store') continue;
+      const dist = Math.hypot(this.focusX - (HIGHWAY_X + store.side * 18), this.focusZ - store.z);
+      const loaded = this.storeGlbLoaded.get(store.id);
+      if (dist < 300 && !loaded && !this.storeGlbLoading.has(store.id)) {
+        const loader = this.storeGlbLoaders.get(store.id);
+        if (!loader) continue;
+        this.storeGlbLoading.add(store.id);
+        void loader().finally(() => this.storeGlbLoading.delete(store.id));
+      } else if (dist > 430 && loaded) {
+        this.storeGlbGeneration.set(store.id, (this.storeGlbGeneration.get(store.id) ?? 0) + 1);
+        loaded.parent?.remove(loaded);
+        this.disposeStoreGlb(loaded);
+        this.storeGlbLoaded.delete(store.id);
+        if (store.id === 'familymart') this.familyMartModelMeshes = 0;
+        else this.sevenModelMeshes = 0;
+      } else if (dist > 430 && this.storeGlbLoading.has(store.id)) {
+        // 載入中就離開：作廢這次結果，載完立即釋放不掛進場景。
+        this.storeGlbGeneration.set(store.id, (this.storeGlbGeneration.get(store.id) ?? 0) + 1);
+      }
+    }
   }
 
   /** 機器人咖啡露天吧台：黑色貨櫃、木檯面、白高腳椅、植栽暖燈、MAZY AI 機器人。 */
@@ -4092,9 +4629,9 @@ export class JourneySystem {
     // 白色高腳椅
     for (let i = 0; i < 5; i++) {
       const cz = -4.8 + i * 2.4;
-      cyl(g, 0.34, 0.34, 0.09, dir * 5.0, 0.82, cz, 0xf5f2ea); // 不壓停車格
-      cyl(g, 0.05, 0.05, 0.78, dir * 5.0, 0.4, cz, 0x8a949e);
-      cyl(g, 0.26, 0.3, 0.05, dir * 5.0, 0.04, cz, 0x8a949e);
+      cyl(g, 0.34, 0.34, 0.09, dir * (18 - CAFE_STOOL_U), 0.82, cz, 0xf5f2ea); // 椅面完整在檯面外
+      cyl(g, 0.05, 0.05, 0.78, dir * (18 - CAFE_STOOL_U), 0.4, cz, 0x8a949e);
+      cyl(g, 0.26, 0.3, 0.05, dir * (18 - CAFE_STOOL_U), 0.04, cz, 0x8a949e);
     }
     // 檯面咖啡杯（白點點咖啡位置對齊 storeProductPos）＋菜單牌
     CAFE_PRODUCTS.forEach((prod, i) => {
@@ -4118,7 +4655,7 @@ export class JourneySystem {
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
     const signMat = new THREE.MeshStandardMaterial({
-      map: signTex, roughness: 0.4, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.45,
+      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.16, // emissive 與貼圖解耦：貼圖失效不整片黑
     });
     this.storeSignMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.6, 12), signMat);
@@ -4139,9 +4676,9 @@ export class JourneySystem {
     g.add(warm);
     // 植栽
     for (const pz of [-5.4, 5.4]) {
-      cyl(g, 0.42, 0.34, 0.7, dir * 5.8, 0.35, pz, 0x2e333a);
-      sphere(g, 0.62, dir * 5.8, 1.25, pz, 0x3e7d4e);
-      sphere(g, 0.45, dir * 5.8, 1.7, pz + 0.3, 0x4c9455);
+      cyl(g, 0.42, 0.34, 0.7, dir * 6.3, 0.35, pz, 0x2e333a);
+      sphere(g, 0.62, dir * 6.3, 1.25, pz, 0x3e7d4e);
+      sphere(g, 0.45, dir * 6.3, 1.7, pz + 0.3, 0x4c9455);
     }
     // 咖啡機＋銀色機器手臂＋MAZY AI 機器人：現成 GLB 模型（vinish.dev
     // "Humanoid Robot"／"Industrial Robot Arm"，CC BY 4.0，署名在 README
@@ -4221,12 +4758,11 @@ export class JourneySystem {
   private async loadRobotModels(robotAnchor: THREE.Group, armAnchor: THREE.Group, armAnchor2: THREE.Group): Promise<void> {
     const loader = new GLTFLoader();
     try {
-      const [robotGltf, armGltf] = await Promise.all([
-        loader.loadAsync('assets/models/mazy_robot.glb'),
+      const [robot, armGltf] = await Promise.all([
+        this.loadMazyRobot(),
         loader.loadAsync('assets/models/coffee_robot_arm.glb'),
       ]);
       // --- MAZY AI 機器人（白色烤漆、藍發光） ---
-      const robot = robotGltf.scene;
       robot.scale.set(1.45, 1.08, 1.45);
       robot.traverse((o) => {
         const mesh = o as THREE.Mesh;
@@ -4246,7 +4782,7 @@ export class JourneySystem {
             };
             sm.emissive = new THREE.Color(robotFallback[sm.name] ?? 0xd8dde2);
             sm.emissiveMap = null;
-            sm.emissiveIntensity = 0.3;
+            sm.emissiveIntensity = 0.16;
             sm.color.setHex(0xffffff);
           }
           if (sm.name === 'Paint_White') { sm.roughness = 0.32; sm.metalness = 0.02; }
@@ -4360,6 +4896,7 @@ export class JourneySystem {
           }
         }
       });
+      normalizeImportedModel(arm, { preserveColor: true, emissiveIntensity: 0.12, maxMetalness: 0.35 });
       armAnchor.add(arm);
       for (const name of ['Turret', 'Upper_Arm', 'Forearm', 'Wrist', 'Gripper', 'Finger_L', 'Finger_R']) {
         const node = arm.getObjectByName(name);
@@ -4398,8 +4935,7 @@ export class JourneySystem {
    *  胸屏寫店名、店色眼睛，站在櫃檯後揮手。 */
   private async loadStoreClerk(anchor: THREE.Group, store: HighwayStoreDef): Promise<void> {
     try {
-      const gltf = await new GLTFLoader().loadAsync('assets/models/mazy_robot.glb');
-      const robot = gltf.scene;
+      const robot = await this.loadMazyRobot();
       robot.scale.set(1.45, 1.08, 1.45);
       robot.traverse((o) => {
         const mesh = o as THREE.Mesh;
@@ -4409,11 +4945,9 @@ export class JourneySystem {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const fixed = mats.map((m) => {
           const sm = (m as THREE.MeshStandardMaterial).clone();
-          sm.metalness = Math.min(sm.metalness, 0.08);
+          normalizeImportedMaterial(sm, { preserveColor: true, emissiveIntensity: 0.16 });
           sm.roughness = Math.max(sm.roughness, 0.32);
-          sm.normalMap = null; sm.metalnessMap = null; sm.roughnessMap = null;
           if (sm.map) {
-            sm.map.colorSpace = THREE.SRGBColorSpace;
             // 同商店：保險色與貼圖解耦，貼圖失效不黑身
             const robotFallback: Record<string, number> = {
               Paint_White: 0xf2f5f7, Paint_Grey: 0x9aa4ae,
@@ -4421,7 +4955,7 @@ export class JourneySystem {
             };
             sm.emissive = new THREE.Color(robotFallback[sm.name] ?? 0xd8dde2);
             sm.emissiveMap = null;
-            sm.emissiveIntensity = 0.3;
+            sm.emissiveIntensity = 0.16;
             sm.color.setHex(0xffffff);
           } else if (sm.color.getHex() === 0x000000) sm.color.setHex(0xf2f5f7);
           if (sm.name === 'Paint_White') { sm.roughness = 0.32; sm.metalness = 0.02; }
@@ -4540,6 +5074,7 @@ export class JourneySystem {
     this.cartOf(storeId).clear();
     const store = HIGHWAY_STORES.find((s) => s.id === storeId);
     this.lastReceipt = `🧾 ${store?.shortName ?? ''}結帳完成：${lines.join('、')}，共 ${count} 樣 NT$${total}，已放進車上庫存`;
+    this.lastReceiptStore = storeId;
     if (this.shopOpenStore) this.renderShop();
     return this.lastReceipt;
   }
@@ -4600,7 +5135,7 @@ export class JourneySystem {
     }).join('');
     const footer = cafe ? '' :
       `<div style="flex:none;padding:10px 20px 18px;border-top:1px solid rgba(255,240,200,.35)">` +
-      (this.lastReceipt ? `<div style="padding-bottom:8px;color:#a8f0c8;font:700 15px sans-serif">${this.lastReceipt}</div>` : '') +
+      (this.lastReceipt && this.lastReceiptStore === store.id ? `<div style="padding-bottom:8px;color:#a8f0c8;font:700 15px sans-serif">${this.lastReceipt}</div>` : '') +
       `<div style="display:flex;align-items:center;gap:12px">` +
       `<div style="flex:1;font:800 18px sans-serif">🧺 購物籃 ${count} 樣・NT$${total}</div>` +
       `<button id="journey-shop-checkout" type="button" ${count ? '' : 'disabled'} style="min-height:52px;padding:12px 26px;border:none;border-radius:999px;background:${count ? '#2e9e7b' : 'rgba(255,255,255,.25)'};color:#fff;font:800 18px sans-serif;cursor:${count ? 'pointer' : 'default'};touch-action:manipulation">🧾 結帳</button></div></div>`;
@@ -4646,7 +5181,15 @@ export class JourneySystem {
   }
 
   private applyVisibility(): void {
-    if (this.livingGroup) this.livingGroup.visible = this.stage === 'sofa' || this.stage === 'living' || this.stage === 'returned';
+    const inLiving = this.isLivingStage();
+    if (this.livingGroup) this.livingGroup.visible = inLiving;
+    // 客廳電視：進客廳（沙發／站立／回客廳）自動靜音循環播放介紹影片；
+    // 離開客廳就暫停。放大面板開著時不干預使用者的播放／聲音選擇。
+    if (inLiving) {
+      if (!this.tvVideoOpen) this.ensureLivingTvPlayback();
+    } else if (this.tvVideoOpen || (this.tvVideoEl && !this.tvVideoEl.paused)) {
+      this.suspendTvVideo();
+    }
     const nearHighway = this.focusX > 124 || this.focusZ < -170;
     if (this.garageGroup) {
       this.garageGroup.visible = this.stage === 'garage' ||
@@ -4656,6 +5199,7 @@ export class JourneySystem {
       this.highwayGroup.visible = (this.stage === 'garage' || this.stage === 'highway' || this.stage === 'returning') && nearHighway;
     }
     if (this.connectorGroup) this.connectorGroup.visible = true;
+    this.updateStoreGlbLifecycle();
     this.group.visible = this.isActive();
   }
 
@@ -4698,6 +5242,7 @@ export class JourneySystem {
     this.purchased.clear();
     this.carts.clear();
     this.lastReceipt = '';
+    this.lastReceiptStore = null;
     this.closeShop();
     this.doorOpening = false;
     this.doorOpen01 = 0;
@@ -4890,12 +5435,11 @@ export class JourneySystem {
   private updateReselectVisibility(): void {
     const show = this.outfitConfirmed && !this.outfitOpen && !this.selectionOpen &&
       (this.stage === 'living' || (this.stage === 'garage' && this.selectionConfirmed));
-    this.reselectBtnEl.style.display = show ? 'block' : 'none';
-    const inGarage = this.stage === 'garage';
-    // 車庫階段下移避開上方訊息列（2026-12-17 Mo 截圖：與訊息重疊）
-    this.reselectBtnEl.style.top = inGarage ? '208px' : '132px';
-    this.reselectBtnEl.style.left = inGarage ? 'max(20px,env(safe-area-inset-left))' : 'auto';
-    this.reselectBtnEl.style.right = inGarage ? 'auto' : 'max(20px,env(safe-area-inset-right))';
+    this.reselectBtnEl.style.display = show ? 'flex' : 'none';
+    // 所有階段都固定最右上角、右欄上方，不再進左側麥力寶訊息框範圍。
+    this.reselectBtnEl.style.top = 'max(8px,env(safe-area-inset-top))';
+    this.reselectBtnEl.style.left = 'auto';
+    this.reselectBtnEl.style.right = 'max(10px,env(safe-area-inset-right))';
   }
 
   /** 上方返回鈕直接回前一步，不再跑出重選選單（2026-12-16 Mo）。 */
@@ -5210,9 +5754,6 @@ export class JourneySystem {
       playerSideX: number;
     }
   ): { id: string; label: string } | null {
-    if (this.stage === 'sofa') {
-      return { id: 'stand', label: '按 E 從沙發跳起來 — 我要去旅行露營了！' };
-    }
     camera.updateMatrixWorld();
     const dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
@@ -5236,16 +5777,34 @@ export class JourneySystem {
       }
       return best ? { id: best.id, label: best.label } : null;
     };
+    const tvCand: Cand = {
+      id: 'tv:intro',
+      label: '📺 點電視放大看麥力寶介紹影片（可自己開聲音）',
+      pos: new THREE.Vector3(HOME_CENTER.x - 3.6, JOURNEY_FLOOR_Y + 1.58, -4.845),
+      radius: 1.25,
+      maxDist: 12,
+    };
+    if (this.stage === 'sofa') {
+      if (!this.tvVideoOpen && pick([tvCand])) return { id: tvCand.id, label: tvCand.label };
+      return { id: 'stand', label: '按 E 從沙發跳起來 — 我要去旅行露營了！' };
+    }
+    if (this.stage === 'returned') {
+      return this.tvVideoOpen ? null : pick([tvCand]);
+    }
     if (this.stage === 'living') {
-      if (!this.outfitConfirmed || this.selectionOpen) return null;
-      const hit = pick(JOURNEY_DESTINATIONS.map((d) => ({
-        id: `dest:${d.id}`,
-        label: `按 E — ${d.tag.replace(/^[^ ]+ /, '')}！去車庫準備裝備`,
-        pos: new THREE.Vector3(HOME_CENTER.x + d.photo.dx, JOURNEY_FLOOR_Y + d.photo.dy, -4.84),
-        radius: Math.max(d.photo.w, d.photo.h) * 0.85,
-        maxDist: 12,
-      })));
-      this.setPhotoHighlight(hit ? hit.id.slice(5) : null);
+      if (this.selectionOpen || this.tvVideoOpen) return null;
+      const cands: Cand[] = [tvCand];
+      if (this.outfitConfirmed) {
+        for (const d of JOURNEY_DESTINATIONS) cands.push({
+          id: `dest:${d.id}`,
+          label: `按 E — ${d.tag.replace(/^[^ ]+ /, '')}！去車庫準備裝備`,
+          pos: new THREE.Vector3(HOME_CENTER.x + d.photo.dx, JOURNEY_FLOOR_Y + d.photo.dy, -4.84),
+          radius: Math.max(d.photo.w, d.photo.h) * 0.85,
+          maxDist: 12,
+        });
+      }
+      const hit = pick(cands);
+      this.setPhotoHighlight(hit?.id.startsWith('dest:') ? hit.id.slice(5) : null);
       return hit;
     }
     if (this.stage === 'garage') {
@@ -5318,7 +5877,7 @@ export class JourneySystem {
         if (store.kind === 'cafe') {
           cands.push({
             id: 'cafe:sit', label: '坐在吧台高腳椅，看機器人沖咖啡',
-            pos: new THREE.Vector3(HIGHWAY_X + store.side * 13.0, JOURNEY_FLOOR_Y + 0.9, store.z),
+            pos: new THREE.Vector3(HIGHWAY_X + store.side * CAFE_STOOL_U, JOURNEY_FLOOR_Y + 0.9, store.z),
             radius: 1.2, maxDist: 8,
           });
         }
@@ -5525,8 +6084,8 @@ export class JourneySystem {
         box(gx, gz - 7.5, 4.5, 0.2, '咖啡貨櫃牆');
         box(gx, gz + 7.5, 4.5, 0.2, '咖啡貨櫃牆');
         box(gx + dir * 4.25, gz, 0.62, 6.25, '咖啡吧台');
-        for (let i = 0; i < 5; i++) circ(gx + dir * 5.0, gz - 4.8 + i * 2.4, 0.36, '高腳椅');
-        for (const pz of [-5.4, 5.4]) circ(gx + dir * 5.8, gz + pz, 0.48, '植栽');
+        for (let i = 0; i < 5; i++) circ(gx + dir * (18 - CAFE_STOOL_U), gz - 4.8 + i * 2.4, 0.36, '高腳椅');
+        for (const pz of [-5.4, 5.4]) circ(gx + dir * 6.3, gz + pz, 0.48, '植栽');
         box(gx - dir * 2.6, gz + 3.4, 0.62, 1.12, '咖啡機');
         box(gx + dir * 2.4, gz + 2.7, 1.25, 1.0, '工作檯');
         box(gx + dir * 2.4, gz - 2.7, 1.25, 1.0, '工作檯');
@@ -5593,8 +6152,9 @@ export class JourneySystem {
     box(178, -19.4, 0.12, 11.2, '停車場圍籬');
     box(190.2, -8.2, 12.2, 0.12, '停車場圍籬');
     box(190.2, -30.6, 12.2, 0.12, '停車場圍籬');
-    // 東側南段圍籬碰撞同步移除（入口全寬）
-    box(202.4, -11.5, 0.12, 3.3, '停車場圍籬');
+    // 東側圍籬北／南段碰撞與視覺同步，只留閘門開口 z-22.2..-16.6
+    box(202.4, -12.4, 0.12, 4.2, '停車場圍籬');
+    box(202.4, -26.4, 0.12, 4.2, '停車場圍籬');
     circ(200.2, -14.2, 0.42, '收費閘門');
     circ(202.4, -12.7, 0.22, '停車場標示牌柱');
     circ(202.4, -10.3, 0.22, '停車場標示牌柱');
@@ -5713,6 +6273,22 @@ export class JourneySystem {
 
   public update(dt: number): void {
     this.elapsed += dt;
+    this.shoreTime.value = this.elapsed; // 公路海面泡沫／波紋推進
+    // 客廳電視靜音循環：約 10fps 把影片畫格畫到電視貼圖（面板開著時不用）；
+    // 電視本體在畫面中不大，10fps/384x216 足夠且大幅降低貼圖上傳量。
+    // 鏡頭沒看向電視（背對／畫面外）或頁面在背景時完全不畫、不上傳，
+    // 避免白白佔用 iPad 的解碼後處理與 GPU 上傳（2026-12-21 Mo 仍卡）。
+    if (this.isLivingStage() && !this.tvVideoOpen && this.tvVideoEl && !this.tvVideoEl.paused &&
+        !document.hidden) {
+      this.tvFrameTimer += dt;
+      if (this.tvFrameTimer >= 1 / 10) {
+        this.tvFrameTimer = 0;
+        if (this.tvScreenInView()) {
+          this.attachTvVideoTexture();
+          this.drawTvFrame();
+        }
+      }
+    }
     this.updateReselectVisibility();
     // 車庫捲門自動開關（2026-12-16 Mo）：裝完器材在庫內開門出發；
     // 車完全開出（車尾離門）後自動關上；回程到門口附近自動打開；

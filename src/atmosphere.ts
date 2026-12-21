@@ -264,6 +264,8 @@ export class AtmosphereSystem {
   public rainIntensity = 0.0; // 0..1 smooth current rain intensity
   public mistIntensity = 0.0; // 0..1 smooth current mist intensity
   public windBoost = 0.0;     // -0.2..+0.5 weather wind modifier
+  /** 霧氣開關（2026-12-21 Mo）：關閉後霧密度與霧粒子大幅降低，看清海岸景觀；天氣本身不變。 */
+  public fogEnabled = true;
 
   private targetWeather: WeatherType = 'clear';
   private prevWeather: WeatherType = 'clear';
@@ -610,6 +612,13 @@ export class AtmosphereSystem {
     return this.indoorZones.some((zn) => x >= zn.minX && x <= zn.maxX && z >= zn.minZ && z <= zn.maxZ && y <= zn.maxY);
   }
 
+  public setFogEnabled(enabled: boolean): boolean {
+    this.fogEnabled = enabled;
+    this.applyAtmosphere(0);
+    return this.fogEnabled;
+  }
+  public toggleFog(): boolean { return this.setFogEnabled(!this.fogEnabled); }
+
   public cycleWeather(): WeatherType {
     const idx = WEATHER_ORDER.indexOf(this.targetWeather);
     const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];
@@ -698,7 +707,7 @@ export class AtmosphereSystem {
     const wb = WEATHER_CONFIGS[this.targetWeather];
     const wk = THREE.MathUtils.smoothstep(this.weatherBlend, 0, 1);
 
-    const fogDensity = THREE.MathUtils.lerp(wa.fogDensity, wb.fogDensity, wk) + dawnMistBonus * 0.0042;
+    const fogDensity = (THREE.MathUtils.lerp(wa.fogDensity, wb.fogDensity, wk) + dawnMistBonus * 0.0042) * (this.fogEnabled ? 1 : 0.1);
     const fogTintWeight = THREE.MathUtils.lerp(wa.fogTintWeight, wb.fogTintWeight, wk);
     this.cFogTint.lerpColors(wa.fogTint, wb.fogTint, wk);
     const skyDesat = THREE.MathUtils.lerp(wa.skyDesat, wb.skyDesat, wk);
@@ -707,11 +716,11 @@ export class AtmosphereSystem {
     const sunTransmit = THREE.MathUtils.lerp(wa.sunTransmit, wb.sunTransmit, wk);
     const hemiScale = THREE.MathUtils.lerp(wa.hemiScale, wb.hemiScale, wk);
     const starMask = THREE.MathUtils.lerp(wa.starMask, wb.starMask, wk);
-    this.mistIntensity = THREE.MathUtils.clamp(
+    this.mistIntensity = this.fogEnabled ? THREE.MathUtils.clamp(
       THREE.MathUtils.lerp(wa.mistAlpha, wb.mistAlpha, wk) + dawnMistBonus * 0.55,
       0,
       1
-    );
+    ) : 0;
     this.rainIntensity = THREE.MathUtils.lerp(wa.rainIntensity, wb.rainIntensity, wk);
     this.windBoost = THREE.MathUtils.lerp(wa.windBoost, wb.windBoost, wk);
 

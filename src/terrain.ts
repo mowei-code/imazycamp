@@ -75,28 +75,65 @@ export const MOUNTAIN_GUARDRAIL_OFFSET = 4.85;
 export const MOUNTAIN_CAMP_HEIGHT = 26;
 /**
  * 山頂營地完整土木重整（2026-12-20 Mo）：舊平台只有約 456㎡，
- * 東／南擋土裙邊又壓到下層環山公路。改成 38×30m 圓角架橋平台
- * （扣除圓角約 1,109㎡，為舊範圍 2.43 倍）：平台由邊梁、橫梁與
- * 退離車道的橋墩支撐跨過下層道路，地形本身不再堆成高牆堵路。
- * 車輛區在東側、草地營位在西側、南側觀景棧道、北側入口與設施，
- * 動線分區不再全部擠在停車格旁。
+ * 東／南擋土裙邊又壓到下層環山公路。架橋平台東側車輛區、
+ * 西側草地營位、南側觀景棧道、北側入口與設施，動線分區
+ * 不再全部擠在停車格旁。
+ *
+ * 入口缺陷修復（2026-12-20 晚）：下層環山公路在平台西南／
+ * 西／西北下方爬升到 23–25m，矩形平台西緣與西北角直接壓在
+ * 車道包絡上、車頂穿梁穿板。平台改為多邊形：西緣退到
+ * x=-60.6、西北角斜切（(-60.6,-70)→(-52,-79)），整片退出
+ * 下層車道（中心線外 3.3m 車行道）包絡；南側跨路處橋板
+ * 改薄板（底 25.87m），下層車頂（含車頂行李以 2.6m 計）
+ * 最小淨空約 0.58m。平台面積約 975㎡，仍為舊平台兩倍以上。
  */
-export const MOUNTAIN_CAMP_BOUNDS = { minX: -64, maxX: -26, minZ: -79, maxZ: -49 };
+export const MOUNTAIN_CAMP_BOUNDS = { minX: -60.6, maxX: -26, minZ: -79, maxZ: -49 };
 export const MOUNTAIN_DECK_RADIUS = 6;
-export const MOUNTAIN_DECK_AREA =
-  (MOUNTAIN_CAMP_BOUNDS.maxX - MOUNTAIN_CAMP_BOUNDS.minX) *
-    (MOUNTAIN_CAMP_BOUNDS.maxZ - MOUNTAIN_CAMP_BOUNDS.minZ) -
-  (4 - Math.PI) * MOUNTAIN_DECK_RADIUS * MOUNTAIN_DECK_RADIUS;
+/** 平台多邊形（平面 x,z，順序連續）：北緣→東北圓角→東緣→
+ *  東南圓角→南緣→西南圓角→西緣→西北斜切回北緣。
+ *  建模（mountain.ts 橋板／邊梁／護欄）與分層高度共用同一形狀，
+ *  不再出現「看得見的平台」與「高度判定的平台」不一致。 */
+export const MOUNTAIN_DECK_POLYGON: [number, number][] = (() => {
+  const poly: [number, number][] = [[-52, -79], [-32, -79]];
+  const corner = (cx: number, cz: number, a0: number, a1: number) => {
+    for (let a = a0; a <= a1; a += 15) {
+      const rad = (a * Math.PI) / 180;
+      poly.push([cx + MOUNTAIN_DECK_RADIUS * Math.cos(rad), cz + MOUNTAIN_DECK_RADIUS * Math.sin(rad)]);
+    }
+  };
+  corner(-32, -73, -75, 0); // 東北圓角 → (-26,-73)
+  poly.push([-26, -55]);
+  corner(-32, -55, 15, 90); // 東南圓角 → (-32,-49)
+  poly.push([-54.6, -49]);
+  corner(-54.6, -55, 105, 180); // 西南圓角 → (-60.6,-55)
+  poly.push([-60.6, -70]);
+  return poly; // 斜切邊 (-60.6,-70)→(-52,-79) 閉合
+})();
+export const MOUNTAIN_DECK_AREA = (() => {
+  let a = 0;
+  const p = MOUNTAIN_DECK_POLYGON;
+  for (let i = 0; i < p.length; i++) {
+    const [x1, z1] = p[i];
+    const [x2, z2] = p[(i + 1) % p.length];
+    a += x1 * z2 - x2 * z1;
+  }
+  return Math.abs(a) / 2;
+})();
 /** 原有山體核心（只供地形貼圖／土方收坡；擴大區是架橋面，不是填土牆）。 */
 export const MOUNTAIN_CAMP_CORE_BOUNDS = { minX: -60, maxX: -33.2, minZ: -77, maxZ: -60 };
-/** 平台平面判定（圓角矩形）：下層道路與上層營地在平面上重疊，
+/** 平台平面判定（多邊形）：下層道路與上層營地在平面上重疊，
  *  高度必須依目前所在層判定，不能只用單值地形高度。 */
 export function isSummitDeck(x: number, z: number): boolean {
   const b = MOUNTAIN_CAMP_BOUNDS;
-  const cx = Math.max(b.minX + MOUNTAIN_DECK_RADIUS, Math.min(x, b.maxX - MOUNTAIN_DECK_RADIUS));
-  const cz = Math.max(b.minZ + MOUNTAIN_DECK_RADIUS, Math.min(z, b.maxZ - MOUNTAIN_DECK_RADIUS));
-  return Math.hypot(x - cx, z - cz) <= MOUNTAIN_DECK_RADIUS &&
-    x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+  if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return false;
+  let inside = false;
+  const p = MOUNTAIN_DECK_POLYGON;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, zi] = p[i];
+    const [xj, zj] = p[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
 }
 /** 營地東側五格停車場：格心 x=-36.5，車長方向東西向，西側留寬通道。
  *  格寬 2.9m、格深 6.4m；格後保留充電座與行人淨空。 */
@@ -659,15 +696,18 @@ export function getTerrainHeight(x: number, z: number): number {
 export function getSurfaceHeight(x: number, z: number, currentY?: number): number {
   if (isSummitDeck(x, z)) {
     const prog = getMountainRoadProgress(x, z);
-    // 下層環山公路在接近山頂時高度已達 24–25m，只用「>23.5m」
-    // 會把下層車輛誤抬上橋面。位於公路走廊、尚未到入口最後
-    // 10m、且目前高度仍低於橋面時，一律留在下層道路；已在
-    // 橋面（26m）的車輛／行人跨過下層中心線投影仍留在上層。
-    const onLowerRoad = prog.dist < 4.6 && prog.arc < MOUNTAIN_ROAD_LENGTH - 10;
+    // 分層判定（2026-12-20 入口修復）：已在橋面高度（≥25.55m，
+    // 含入口銜接坡頂段）的車輛／行人留在上層，跨過下層中心線
+    // 投影也不掉下去；高度未到橋面且位於公路走廊（中心線
+    // 4.6m 內，含路肩）者一律是下層車輛，留在道路高度，
+    // 不被平台抬起、也不在轉彎跨界時跳高。入口最後一段
+    // 路面已爬升到 25.55m 以上，進橋面只差 ≤0.45m 連續銜接，
+    // 不再有舊版「最後 10m 直接回 26」的跳升。
     if (currentY !== undefined) {
-      if (onLowerRoad && currentY < MOUNTAIN_CAMP_HEIGHT - 0.55) return getTerrainHeight(x, z);
+      if (currentY >= MOUNTAIN_CAMP_HEIGHT - 0.45) return MOUNTAIN_CAMP_HEIGHT;
+      if (prog.dist < 4.6) return getTerrainHeight(x, z);
       if (currentY > 23.5) return MOUNTAIN_CAMP_HEIGHT;
-    } else if (!onLowerRoad && prog.dist > 6.2) {
+    } else if (prog.dist > 6.2) {
       return MOUNTAIN_CAMP_HEIGHT;
     }
   }
@@ -728,7 +768,7 @@ export function getLocationName(x: number, z: number): string {
 export interface TerrainSystem {
   group: THREE.Group;
   oceanMaterial: THREE.ShaderMaterial;
-  update(elapsed: number, sunDir: THREE.Vector3, sunColor: THREE.Color, skyColor: THREE.Color, nightFactor: number): void;
+  update(elapsed: number, sunDir: THREE.Vector3, sunColor: THREE.Color, skyColor: THREE.Color, nightFactor: number, rainIntensity?: number, windBoost?: number, fogColor?: THREE.Color, fogDensity?: number): void;
 }
 
 export function createTerrain(scene: THREE.Scene): TerrainSystem {
@@ -741,7 +781,7 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
     t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(repeat, repeat);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 8;
+    t.anisotropy = 2;
     return t;
   };
 
@@ -861,25 +901,36 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
       uSunColor: { value: new THREE.Color('#ffaa58') },
       uSkyColor: { value: new THREE.Color('#5a7ba6') },
       uNight: { value: 0.0 },
+      uRain: { value: 0.0 },
+      uWind: { value: 0.0 },
+      uFogColor: { value: new THREE.Color('#dfa172') },
+      uFogDensity: { value: 0.0052 },
     },
     vertexShader: `
       uniform float uTime;
+      uniform float uWind;
       varying vec3 vWorldPos;
       varying float vWave;
       varying vec3 vNormalW;
 
+      float getShoreZ(float x) {
+        return 31.0 + sin(x * 0.04) * 5.0 + cos(x * 0.022) * 3.2;
+      }
+
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        // Gentle coastal swells moving toward shore (-Z)
-        float w1 = sin(wp.z * 0.28 + uTime * 1.35 + wp.x * 0.05) * 0.14;
-        float w2 = cos(wp.x * 0.16 - uTime * 0.95 + wp.z * 0.12) * 0.07;
-        float w3 = sin(wp.z * 0.65 + uTime * 2.1) * 0.04;
-        float h = w1 + w2 + w3;
+        float shoreDist = wp.z - getShoreZ(wp.x);
+        // 近岸波高衰減：浪到水線只剩約三成，不穿出濕沙像紙片。
+        float shoreFade = mix(0.30, 1.0, smoothstep(0.0, 7.0, shoreDist));
+        float amp = shoreFade * (1.0 + max(uWind, 0.0) * 0.35);
+        // 三組不同波長的湧浪朝岸推進；細碎波紋在 fragment 法線處理。
+        float p1 = wp.z * 0.28 + uTime * 1.05 + wp.x * 0.045;
+        float p2 = wp.x * 0.15 - uTime * 0.72 + wp.z * 0.11;
+        float p3 = wp.z * 0.62 + uTime * 1.65 + sin(wp.x * 0.08) * 0.8;
+        float h = (sin(p1) * 0.13 + cos(p2) * 0.065 + sin(p3) * 0.035) * amp;
         wp.y += h;
-
-        float dhdZ = cos(wp.z * 0.28 + uTime * 1.35 + wp.x * 0.05) * 0.14 * 0.28
-                   + cos(wp.z * 0.65 + uTime * 2.1) * 0.04 * 0.65;
-        float dhdX = -sin(wp.x * 0.16 - uTime * 0.95 + wp.z * 0.12) * 0.07 * 0.16;
+        float dhdZ = (cos(p1) * 0.13 * 0.28 - sin(p2) * 0.065 * 0.11 + cos(p3) * 0.035 * 0.62) * amp;
+        float dhdX = (cos(p1) * 0.13 * 0.045 - sin(p2) * 0.065 * 0.15) * amp;
         vNormalW = normalize(vec3(-dhdX, 1.0, -dhdZ));
         vWave = h;
         vWorldPos = wp.xyz;
@@ -892,6 +943,10 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
       uniform vec3 uSunColor;
       uniform vec3 uSkyColor;
       uniform float uNight;
+      uniform float uRain;
+      uniform float uWind;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
       varying vec3 vWorldPos;
       varying float vWave;
       varying vec3 vNormalW;
@@ -899,57 +954,92 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
       float getShoreZ(float x) {
         return 31.0 + sin(x * 0.04) * 5.0 + cos(x * 0.022) * 3.2;
       }
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+                   mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        return noise2(p) * 0.65 + noise2(p * 2.17 + 11.3) * 0.35;
+      }
+      // 五組方向/波長/速度不同的細波法線，取代平滑塑膠面。
+      vec2 rippleGradient(vec2 p, float t) {
+        vec2 g = vec2(0.0);
+        g += vec2(0.20, 0.98) * cos(dot(p, vec2(0.20, 0.98)) * 2.4 + t * 1.55) * 0.055;
+        g += vec2(-0.72, 0.70) * cos(dot(p, vec2(-0.72, 0.70)) * 3.7 - t * 1.15) * 0.040;
+        g += vec2(0.88, 0.48) * cos(dot(p, vec2(0.88, 0.48)) * 5.9 + t * 2.05) * 0.026;
+        g += vec2(-0.31, 0.95) * cos(dot(p, vec2(-0.31, 0.95)) * 9.4 - t * 2.65) * 0.016;
+        g += vec2(0.64, -0.77) * cos(dot(p, vec2(0.64, -0.77)) * 14.0 + t * 3.3) * 0.009;
+        return g;
+      }
 
       void main() {
-        vec3 N = normalize(vNormalW);
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
-
         float shoreDist = vWorldPos.z - getShoreZ(vWorldPos.x);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+        float camDist = length(cameraPosition.xz - vWorldPos.xz);
+        // 細波隨距離淡出，避免遠海閃爍；風大時略增強。
+        float detailFade = 1.0 - smoothstep(55.0, 125.0, camDist);
+        vec2 grad = rippleGradient(vWorldPos.xz, uTime) * detailFade * (1.0 + max(uWind, 0.0) * 0.45);
+        vec3 N = normalize(vNormalW + vec3(-grad.x, 0.0, -grad.y));
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
 
-        // Deep coastal teal-blue transitioning to warm turquoise shallows
-        vec3 deepDay = vec3(0.05, 0.20, 0.30);
-        vec3 shallowDay = vec3(0.16, 0.46, 0.48);
-        vec3 deepNight = vec3(0.03, 0.07, 0.14);
-        vec3 shallowNight = vec3(0.07, 0.17, 0.24);
-
+        vec3 deepDay = vec3(0.035, 0.17, 0.27);
+        vec3 shallowDay = vec3(0.13, 0.43, 0.44);
+        vec3 deepNight = vec3(0.025, 0.06, 0.12);
+        vec3 shallowNight = vec3(0.06, 0.15, 0.21);
         vec3 deepCol = mix(deepDay, deepNight, uNight);
         vec3 shallowCol = mix(shallowDay, shallowNight, uNight);
-        float shallowMask = 1.0 - smoothstep(-1.0, 26.0, shoreDist);
+        // 海床坡度約 0.14/m：以近似水深的指數吸收呈現淺灘色帶。
+        float depth = max(shoreDist, 0.0) * 0.14;
+        float shallowMask = exp(-depth * 0.42);
         vec3 waterCol = mix(deepCol, shallowCol, shallowMask);
+        waterCol += vec3(0.015, 0.035, 0.03) * clamp(vWave * 4.0, 0.0, 1.0) * (1.0 - uNight);
 
-        // Sky reflection
-        waterCol = mix(waterCol, uSkyColor * 0.95, fresnel * 0.62);
-
-        // Golden sun / silver moon shimmer path across waves
+        // 天空反射與碎裂的太陽/月亮 glitter 路徑。
+        waterCol = mix(waterCol, uSkyColor * 0.92, fresnel * (0.58 - uRain * 0.18));
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 72.0) * 1.45;
-        float broadSpec = pow(max(dot(N, H), 0.0), 14.0) * 0.28;
-        waterCol += uSunColor * (spec + broadSpec);
+        float ndh = max(dot(N, H), 0.0);
+        float spec = pow(ndh, 150.0) * 1.65 + pow(ndh, 36.0) * 0.34;
+        waterCol += uSunColor * spec * (1.0 - uRain * 0.72);
 
-        // Washing white foam lines near the golden beach
-        float wash = sin(shoreDist * 0.85 - uTime * 2.2 + sin(vWorldPos.x * 0.22) * 1.4);
-        float foamEdge = (1.0 - smoothstep(-2.0, 4.2, shoreDist)) * smoothstep(0.15, 0.78, wash + 0.35);
-        float shoreCrest = 1.0 - smoothstep(-0.8, 1.4, abs(shoreDist - 0.8 - sin(uTime * 1.4 + vWorldPos.x * 0.12) * 1.1));
-        float foam = clamp(foamEdge * 0.75 + shoreCrest * 0.85, 0.0, 1.0);
-        vec3 foamColor = mix(vec3(0.98, 0.95, 0.88), vec3(0.55, 0.65, 0.78), uNight * 0.7);
-        waterCol = mix(waterCol, foamColor, foam * 0.82);
+        // 泡沫：約 8 秒洗岸週期（與海浪聲接近），noise 打碎平行條紋。
+        float foamNoise = fbm(vec2(vWorldPos.x * 0.34, shoreDist * 0.55 - uTime * 0.16));
+        float foamNoise2 = fbm(vec2(vWorldPos.x * 0.09 + 7.0, shoreDist * 0.22 - uTime * 0.07));
+        float swash = sin(shoreDist * 0.72 - uTime * 0.78 + sin(vWorldPos.x * 0.10) * 1.7 + foamNoise2 * 2.2);
+        float washBand = (1.0 - smoothstep(-2.2, 4.6, shoreDist)) * smoothstep(0.05, 0.82, swash + foamNoise * 0.55);
+        float crestPos = 0.8 + sin(uTime * 0.72 + vWorldPos.x * 0.07) * 1.25 + (foamNoise2 - 0.5) * 1.6;
+        float crest = (1.0 - smoothstep(0.25, 1.65, abs(shoreDist - crestPos)))
+          * smoothstep(0.38, 0.72, foamNoise + foamNoise2 * 0.35);
+        // 離岸間歇碎浪；風越大越明顯。
+        float breakerLine = 1.0 - smoothstep(0.7, 2.4, abs(shoreDist - 8.0 - sin(vWorldPos.x * 0.05 + uTime * 0.35) * 1.8));
+        float breaker = breakerLine * smoothstep(0.68 - max(uWind, 0.0) * 0.18, 0.92, foamNoise2 + foamNoise * 0.28)
+          * (0.28 + max(uWind, 0.0) * 0.75);
+        float foam = clamp(washBand * 0.72 + crest * 0.88 + breaker * 0.65, 0.0, 1.0);
+        vec3 foamColor = mix(vec3(0.96, 0.94, 0.88), vec3(0.48, 0.58, 0.72), uNight * 0.72);
+        waterCol = mix(waterCol, foamColor, foam * 0.84);
 
-        // Distance atmospheric fade into horizon
-        float dist = length(cameraPosition.xz - vWorldPos.xz);
-        float fogF = smoothstep(75.0, 240.0, dist);
-        waterCol = mix(waterCol, uSkyColor, fogF * 0.85);
+        // 雨天降飽和、壓暗；霧用與場景 FogExp2 相同公式，海天一致。
+        float lum = dot(waterCol, vec3(0.299, 0.587, 0.114));
+        waterCol = mix(waterCol, vec3(lum) * vec3(0.82, 0.90, 1.0), uRain * 0.42);
+        float fogF = 1.0 - exp(-pow(camDist * uFogDensity, 2.0));
+        waterCol = mix(waterCol, uFogColor, clamp(fogF, 0.0, 1.0));
 
-        float alpha = smoothstep(-2.4, 1.8, shoreDist) * 0.92;
-        alpha = max(alpha, foam * 0.88);
+        float lace = (foamNoise - 0.5) * 0.9;
+        float alpha = smoothstep(-2.5 + lace, 1.9 + lace, shoreDist) * (0.90 + shallowMask * 0.04);
+        alpha = max(alpha, foam * 0.90);
         if (alpha < 0.02) discard;
-
-        gl_FragColor = vec4(waterCol, clamp(alpha, 0.0, 0.96));
+        gl_FragColor = vec4(waterCol, clamp(alpha, 0.0, 0.97));
       }
     `,
   });
-
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.position.set(0, WATER_LEVEL + 0.02, 140);
   group.add(oceanMesh);
@@ -959,12 +1049,16 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
   return {
     group,
     oceanMaterial: oceanMat,
-    update(elapsed, sunDir, sunColor, skyColor, nightFactor) {
+    update(elapsed, sunDir, sunColor, skyColor, nightFactor, rainIntensity = 0, windBoost = 0, fogColor, fogDensity = 0.0052) {
       oceanMat.uniforms.uTime.value = elapsed;
       oceanMat.uniforms.uSunDir.value.copy(sunDir);
       oceanMat.uniforms.uSunColor.value.copy(sunColor);
       oceanMat.uniforms.uSkyColor.value.copy(skyColor);
       oceanMat.uniforms.uNight.value = nightFactor;
+      oceanMat.uniforms.uRain.value = rainIntensity;
+      oceanMat.uniforms.uWind.value = windBoost;
+      if (fogColor) oceanMat.uniforms.uFogColor.value.copy(fogColor);
+      oceanMat.uniforms.uFogDensity.value = fogDensity;
     },
   };
 }

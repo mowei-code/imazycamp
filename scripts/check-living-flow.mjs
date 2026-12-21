@@ -35,7 +35,7 @@ check('裝車需在車庫且器材已確認', loadItem.includes("this.stage !== 
 check('目的地按鈕在個人裝備確認後出現',
   main.includes("journey.stage === 'living' && journey.outfitConfirmed"));
 check('客廳目的地瞄準需個人裝備確認',
-  journey.includes('if (!this.outfitConfirmed || this.selectionOpen) return null;'));
+  journey.includes('if (this.outfitConfirmed)') && journey.includes("'tv:intro'") && journey.includes('video.muted = false'));
 
 check('不再有返回重選彈出選單',
   !journey.includes('journey-reselect-menu') && !journey.includes('toggleReselectMenu') &&

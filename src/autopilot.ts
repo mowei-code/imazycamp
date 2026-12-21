@@ -270,10 +270,17 @@ export function autopilotStep(
     const fwdX = -Math.sin(stop.yaw), fwdZ = -Math.cos(stop.yaw);
     const rightX = -fwdZ, rightZ = fwdX; // 車頭朝向的右側
     const latErr = (stopPt.x - van.x) * rightX + (stopPt.z - van.z) * rightZ;
-    desiredYaw = wrapAngle(stop.yaw + (reversing ? 1 : -1) * clamp(latErr * 0.1, -0.12, 0.12));
+    // 橫向修正傾角隨接近停靠點淡出：末段先把車身拉正再停，
+    // 否則到格中心時還帶著修正傾角停斜 4–6°（家前換格／觀景格實測）。
+    const tiltFade = clamp(distToStop / 2.2, 0.2, 1);
+    desiredYaw = wrapAngle(stop.yaw + (reversing ? 1 : -1) * clamp(latErr * 0.1, -0.12, 0.12) * tiltFade);
   }
   const yawErr = wrapAngle(desiredYaw - van.yaw);
-  const steer = clamp((reversing ? -1 : 1) * yawErr * (reversing ? 4.2 : 2.1), -1, 1);
+  // 入格末段（停靠點前 3.5m）前進轉向增益加大：低速蠕行時
+  // 車身拉正要夠快，否則為修正偏角一路蠕行越過格中心 1m 以上
+  // 才停正（家前非相鄰換格實測 err 1.09m）。
+  const finalAlign = stop?.yaw !== undefined && distToStop < 3.5;
+  const steer = clamp((reversing ? -1 : 1) * yawErr * (reversing ? 4.2 : finalAlign ? 4.0 : 2.1), -1, 1);
   // 方向還沒對準就先慢慢開，避免大角度衝出車道撞護欄。
   if (Math.abs(yawErr) > 0.8) targetSpeed = Math.min(targetSpeed, 1.0);
   else if (Math.abs(yawErr) > 0.5) targetSpeed = Math.min(targetSpeed, 1.6);
@@ -294,6 +301,12 @@ export function autopilotStep(
     // 舊門檻讓車停在格北側永遠不修正（山頂單格實測）。
     if (toStopDot > 0.05) targetSpeed = 0.4;
   }
+  // 前進停入已到格中心附近但車身還斜（>~3°）：低速蠕行拉正，
+  // 不宣告停好也不原地卡死；路線末端有越過點承接這段蠕行
+  // （家前換格／觀景格停斜 4–6° 實測，2026-12-20 稽核 B）。
+  if (stop?.yaw !== undefined && !reversing && stopEuclid < 1.2 && stopYawErr > 0.05 && targetSpeed <= 0.01) {
+    targetSpeed = 0.35;
+  }
   // --- 油門／煞車：追目標速度（倒車段目標速度為負） ---
   const signedTarget = reversing ? -targetSpeed : targetSpeed;
   const speedErr = signedTarget - van.speed;
@@ -309,12 +322,19 @@ export function autopilotStep(
   }
 
   // 停靠判定（Mo：停得完美一點、停正、格子中間）：位置置中
-  // （距格定位點 <0.55m）且車身幾乎完全垂直（yaw 誤差 <4°）
-  // 才算停好；斜停不宣告，繼續低速修正。
+  // （距格定位點 <0.55m）且車身幾乎完全垂直才算停好；斜停
+  // 不宣告，繼續低速修正。前進停入舊門檻 0.32rad（18°）太寬，
+  // 家前換格／觀景格斜 4–6° 就宣告停好，收緊到 0.05rad（~2.9°）。
+  // 繳費停靠（gate-pay）：車停穩在閘口前即算抵達——即使被閘門
+  // 硬擋停在繳費點前方數公尺（全家／7-Eleven 智慧場實測停在
+  // 閘口不轉 paused），也要停下來等繳費，不能永遠 driving。
+  const isPayStop = !!stop && stop.id.endsWith('gate-pay');
   const arrivedStop =
     stop && (distToStop < 0.9 || (stop.yaw === undefined && distToStop < 4.5)) && Math.abs(van.speed) < (reversing ? 0.35 : stop.yaw === undefined ? 1.2 : 0.6) &&
-    stopYawErr < (reversing ? 0.1 : 0.32) &&
-    (stopEuclid < (reversing ? 0.32 : 0.45) || ((stop.yaw === undefined ? distToStop < 4.5 : distToStop < 0.12) && stopEuclid < (stop.yaw === undefined ? 3.6 : reversing ? 0.55 : 0.95))) // 前進停入 0.45m 內已置中；0.32 門檻會卡在格內蠕行永遠不宣告（觀景格實測停在 0.35m）
+    stopYawErr < (reversing ? 0.1 : stop.yaw === undefined ? 0.32 : 0.05) &&
+    (stopEuclid < (reversing ? 0.32 : 0.45) ||
+      ((stop.yaw === undefined ? distToStop < 4.5 : distToStop < 0.12) && stopEuclid < (stop.yaw === undefined ? 3.6 : reversing ? 0.55 : 0.7)) ||
+      (isPayStop && Math.abs(van.speed) < 0.35 && stopEuclid < 4.6)) // 前進停入 0.45m 內已置中；0.32 門檻會卡在格內蠕行永遠不宣告（觀景格實測停在 0.35m）
       ? stop
       : null;
   const endPoint = route.points[route.points.length - 1];

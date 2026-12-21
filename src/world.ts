@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Obstacle } from './types';
 import { getRoadCenterZ, getShoreZ, getTerrainHeight, getMountainBlend, getMountainRoadDistance, MOUNTAIN_CAMP, MOUNTAIN_OVERLOOK } from './terrain';
+import { applyTreeWind, applyWindSway } from './vegetation';
+import { normalizeImportedModel } from './materialFallback';
 
 export interface LoadedModels {
   campervan: THREE.Group;
@@ -84,12 +86,18 @@ export async function loadAllModels(): Promise<LoadedModels> {
   const entries = await Promise.all(
     Object.entries(paths).map(async ([key, url]) => {
       const gltf = await loader.loadAsync(url);
+      // 全域材質防回歸：所有進口模型同一套 iPad 貼圖／金屬／保險色規則。
+      normalizeImportedModel(gltf.scene, { preserveColor: true, emissiveIntensity: 0.08 });
       enableShadows(gltf.scene, true, true);
       return [key, keepLocalOrigin.has(key) ? gltf.scene : groundToZero(gltf.scene)] as const;
     })
   );
 
-  return Object.fromEntries(entries) as unknown as LoadedModels;
+  const models = Object.fromEntries(entries) as unknown as LoadedModels;
+  // 樹冠／棕櫚葉隨風微飄（材質共享，clone 全部生效）
+  applyTreeWind(models.pineTree);
+  applyTreeWind(models.palmTree);
+  return models;
 }
 
 function mulberry32(seed: number): () => number {
@@ -234,6 +242,7 @@ export async function buildWorldProps(scene: THREE.Scene): Promise<WorldProps> {
   const tuftGeo = new THREE.ConeGeometry(0.16, 0.52, 5);
   tuftGeo.translate(0, 0.24, 0);
   const tuftMat = new THREE.MeshStandardMaterial({ color: '#4d7a36', roughness: 0.88 });
+  applyWindSway(tuftMat, 0.5, 0.045);
   const tuftCount = 320;
   const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
   const dummy = new THREE.Object3D();

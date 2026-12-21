@@ -146,7 +146,7 @@ export class CamperCabinSystem {
     // Apply creator's body logo decal (assets/textures/van_logo.png) cleanly onto the sage-green body panels
     const logoTex = new THREE.TextureLoader().load('assets/textures/van_logo.png');
     logoTex.colorSpace = THREE.SRGBColorSpace;
-    logoTex.anisotropy = 4;
+    logoTex.anisotropy = 2;
     const logoMat = new THREE.MeshStandardMaterial({
       map: logoTex,
       transparent: true,
