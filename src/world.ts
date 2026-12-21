@@ -87,7 +87,7 @@ export async function loadAllModels(): Promise<LoadedModels> {
     Object.entries(paths).map(async ([key, url]) => {
       const gltf = await loader.loadAsync(url);
       // 全域材質防回歸：所有進口模型同一套 iPad 貼圖／金屬／保險色規則。
-      normalizeImportedModel(gltf.scene, { preserveColor: true, emissiveIntensity: 0.08 });
+      normalizeImportedModel(gltf.scene, { preserveColor: true, emissiveIntensity: 0.03 });
       enableShadows(gltf.scene, true, true);
       return [key, keepLocalOrigin.has(key) ? gltf.scene : groundToZero(gltf.scene)] as const;
     })

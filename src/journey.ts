@@ -1673,7 +1673,7 @@ export class JourneySystem {
     if (!this.mazyRobotPromise) {
       this.mazyRobotPromise = new GLTFLoader().loadAsync('assets/models/mazy_robot.glb')
         .then((gltf) => {
-          normalizeImportedModel(gltf.scene, { preserveColor: true, emissiveIntensity: 0.16 });
+          normalizeImportedModel(gltf.scene, { preserveColor: true, emissiveIntensity: 0.07 });
           return gltf.scene as THREE.Group;
         });
     }
@@ -4132,7 +4132,7 @@ export class JourneySystem {
     // 玻璃門面（中間留自動門開口）
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0x9fd8f2, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.42,
-      emissive: 0xbfd9e8, emissiveIntensity: 0.35,
+      emissive: 0xbfd9e8, emissiveIntensity: 0.12,
     });
     for (const gz of [-4.9, 4.9]) {
       const glass = box(g, 0.14, 3.1, 6.2, dir * 5, 1.72, gz, 0x9fd8f2, { material: glassMat, cast: false });
@@ -4183,7 +4183,7 @@ export class JourneySystem {
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
     const signMat = new THREE.MeshStandardMaterial({
-      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.16, // emissive 與貼圖解耦：貼圖失效不整片黑
+      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.05, // emissive 與貼圖解耦：貼圖失效不整片黑
     });
     this.storeSignMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.7, 13), signMat);
@@ -4376,7 +4376,7 @@ export class JourneySystem {
     // 玻璃電動門：沿用既有滑開門片＋感應燈，位置與 GLB 門洞對齊
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0x9fd8f2, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.42,
-      emissive: 0xbfd9e8, emissiveIntensity: 0.35,
+      emissive: 0xbfd9e8, emissiveIntensity: 0.12,
     });
     const doorPanels: THREE.Group[] = [];
     for (const dz of [-1.24, 1.24]) { // 加寬店面同步加寬電動門，第三人稱＋夥伴進出不擠
@@ -4418,7 +4418,7 @@ export class JourneySystem {
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
     const signMat = new THREE.MeshStandardMaterial({
-      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.16, // emissive 與貼圖解耦：貼圖失效不整片黑
+      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.05, // emissive 與貼圖解耦：貼圖失效不整片黑
     });
     this.storeSignMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.7, 11.5 * STORE_GLB_WIDE), signMat);
@@ -4505,7 +4505,7 @@ export class JourneySystem {
       box(g, pw + 0.12, ph + 0.12, 0.06, dir * 3.2, 1.95, (fm ? 5.24 : -5.24) * STORE_GLB_WIDE, 0x2b2f36, { cast: false });
       const poster = new THREE.Mesh(
         new THREE.PlaneGeometry(pw, ph),
-        new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.55, emissive: 0x8a8a8a, emissiveIntensity: 0.15, side: THREE.DoubleSide }),
+        new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.55, emissive: 0x8a8a8a, emissiveIntensity: 0.05, side: THREE.DoubleSide }),
       );
       poster.name = fm ? 'familymart-poster' : 'seven-poster';
       poster.position.set(dir * 3.2, 1.95, (fm ? 5.18 : -5.18) * STORE_GLB_WIDE); // 退離 GLB 側牆內面，避免被牆厚吞掉
@@ -4532,7 +4532,7 @@ export class JourneySystem {
         const model = gltf.scene;
         model.rotation.x = -Math.PI / 2;
         const info = normalizeImportedModel(model, {
-          doubleSide: true, roughness: 0.68, emissiveIntensity: 0.18, maxMetalness: 0,
+          doubleSide: true, roughness: 0.68, emissiveIntensity: 0.06, maxMetalness: 0,
         });
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
@@ -4542,7 +4542,7 @@ export class JourneySystem {
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const m of mats as THREE.MeshStandardMaterial[]) {
             if ((m.name ?? '').startsWith('glass_') || m.transparent) m.emissiveIntensity = 0.03;
-            else if (!m.map) m.emissiveIntensity = 0.30;
+            else if (!m.map) m.emissiveIntensity = 0.08;
           }
         });
         outer.add(model);
@@ -4655,7 +4655,7 @@ export class JourneySystem {
     const signTex = new THREE.CanvasTexture(signCanvas);
     signTex.colorSpace = THREE.SRGBColorSpace;
     const signMat = new THREE.MeshStandardMaterial({
-      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.16, // emissive 與貼圖解耦：貼圖失效不整片黑
+      map: signTex, roughness: 0.4, emissive: 0x9a9a9a, emissiveIntensity: 0.05, // emissive 與貼圖解耦：貼圖失效不整片黑
     });
     this.storeSignMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.6, 12), signMat);
@@ -4782,7 +4782,7 @@ export class JourneySystem {
             };
             sm.emissive = new THREE.Color(robotFallback[sm.name] ?? 0xd8dde2);
             sm.emissiveMap = null;
-            sm.emissiveIntensity = 0.16;
+            sm.emissiveIntensity = 0.07;
             sm.color.setHex(0xffffff);
           }
           if (sm.name === 'Paint_White') { sm.roughness = 0.32; sm.metalness = 0.02; }
@@ -4945,7 +4945,7 @@ export class JourneySystem {
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const fixed = mats.map((m) => {
           const sm = (m as THREE.MeshStandardMaterial).clone();
-          normalizeImportedMaterial(sm, { preserveColor: true, emissiveIntensity: 0.16 });
+          normalizeImportedMaterial(sm, { preserveColor: true, emissiveIntensity: 0.07 });
           sm.roughness = Math.max(sm.roughness, 0.32);
           if (sm.map) {
             // 同商店：保險色與貼圖解耦，貼圖失效不黑身
@@ -4955,7 +4955,7 @@ export class JourneySystem {
             };
             sm.emissive = new THREE.Color(robotFallback[sm.name] ?? 0xd8dde2);
             sm.emissiveMap = null;
-            sm.emissiveIntensity = 0.16;
+            sm.emissiveIntensity = 0.07;
             sm.color.setHex(0xffffff);
           } else if (sm.color.getHex() === 0x000000) sm.color.setHex(0xf2f5f7);
           if (sm.name === 'Paint_White') { sm.roughness = 0.32; sm.metalness = 0.02; }
@@ -6259,9 +6259,9 @@ export class JourneySystem {
 
   /** 天暗／下雨時室內燈自動補亮，室內不跟著全暗（Mo 2026-12-13）。 */
   public setIndoorLighting(nightFactor: number, rainIntensity: number): void {
-    const boost = 1 + nightFactor * 1.5 + rainIntensity * 0.7;
+    const boost = 1 + nightFactor * 0.55 + rainIntensity * 0.25;
     for (const e of this.indoorLights) e.light.intensity = e.base * boost;
-    for (const m of this.storeSignMats) m.emissiveIntensity = 0.45 + nightFactor * 1.15;
+    for (const m of this.storeSignMats) m.emissiveIntensity = 0.35 + nightFactor * 0.75;
   }
 
   /** main 每幀告知步行玩家位置，供商店電動門感應。 */

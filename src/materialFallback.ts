@@ -88,7 +88,7 @@ export function normalizeImportedMaterial(
     else if (mat.color.getHex() === 0x000000) mat.color.setHex(0xffffff);
     mat.emissive = new THREE.Color(fallbackHex);
     mat.emissiveMap = null;
-    mat.emissiveIntensity = options.emissiveIntensity ?? (isGlass ? 0.03 : 0.16);
+    mat.emissiveIntensity = options.emissiveIntensity ?? (isGlass ? 0.02 : 0.07);
     if (!isGlass) applyTextureFallback(mat, fallbackHex);
   } else {
     if (mat.color.getHex() === 0x000000 && !/black|rubber|tire|tyre/i.test(name)) {
@@ -96,7 +96,7 @@ export function normalizeImportedMaterial(
     }
     mat.emissive = new THREE.Color(fallbackHex);
     mat.emissiveMap = null;
-    mat.emissiveIntensity = Math.max(mat.emissiveIntensity || 0, options.emissiveIntensity ?? 0.14);
+    mat.emissiveIntensity = Math.max(mat.emissiveIntensity || 0, options.emissiveIntensity ?? 0.07);
   }
   mat.envMapIntensity = Math.min(mat.envMapIntensity ?? 0.35, 0.4);
   mat.needsUpdate = true;

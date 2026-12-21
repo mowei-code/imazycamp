@@ -411,7 +411,7 @@ export class RiggedFigure {
                 // 像材質不見。平面保險色只作低強度底色，不蓋貼圖細節。
                 mat.emissive.setHex(heroTint[mat.name]);
                 mat.emissiveMap = null;
-                mat.emissiveIntensity = 0.16;
+                mat.emissiveIntensity = 0.09;
                 applyTextureFallback(mat, heroTint[mat.name]);
               } else {
                 mat.color.setHex(heroTint[mat.name]);
@@ -433,7 +433,7 @@ export class RiggedFigure {
                 mat.emissive.setHex(smallFallback[mat.name] ?? 0xd8c8b8);
                 mat.emissiveMap = null;
                 applyTextureFallback(mat, smallFallback[mat.name] ?? 0xd8c8b8);
-                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.14);
+                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.08);
                 if (mat.color.getHex() === 0x000000) mat.color.setHex(0xffffff);
               }
             }

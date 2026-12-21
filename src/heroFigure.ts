@@ -118,7 +118,7 @@ function buildBaseballCap(main: number, woman: boolean): THREE.Group {
         tinted.color = new THREE.Color(main);
         tinted.emissive = new THREE.Color(main);
         tinted.emissiveMap = null;
-        tinted.emissiveIntensity = 0.3;
+        tinted.emissiveIntensity = 0.12;
         tinted.roughness = 0.92;
         m.material = tinted;
       }

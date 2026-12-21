@@ -162,6 +162,35 @@ export class CampervanController {
     this.root = new THREE.Group();
     this.root.add(vanModel);
 
+    // Mo 2026-12-22：白霧／曝光把薄荷綠洗成白色。GLB 原色 #8fc7ae
+    // 本身偏淡，車身改飽和薄荷綠、深色飾條同步加深，車頂同色不留白帽；
+    // 保險色同色低強度，夜間可讀但不再形成白膜。
+    {
+      const paint: Record<string, string> = {
+        VanSagePaint: '#5fae8b',
+        VanSageDark: '#3f7d63',
+        VanRoofCapWhite: '#5fae8b',
+      };
+      const seen = new Set<THREE.Material>();
+      vanModel.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!m || seen.has(m) || !(m.name in paint)) continue;
+          seen.add(m);
+          const sm = m as THREE.MeshStandardMaterial;
+          sm.color.set(paint[m.name]);
+          sm.emissive.set(paint[m.name]);
+          sm.emissiveMap = null;
+          sm.emissiveIntensity = 0.035;
+          sm.roughness = Math.min(sm.roughness, 0.34);
+          sm.metalness = Math.min(sm.metalness, 0.08);
+          sm.needsUpdate = true;
+        }
+      });
+    }
+
     // 車頭弧線＋前門要用的 GLB 原材質（直接沿用，顏色跟車身完全一致）
     let sageMat: THREE.Material | null = null;
     let glassMat: THREE.Material | null = null;

@@ -1848,6 +1848,72 @@ const REMOTE_STYLE = `
 .rm-tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;background:rgba(13,18,27,.97);border-top:1px solid rgba(255,255,255,.14);display:flex;padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
 .rm-tab{flex:1;min-width:0;border:0;background:transparent;color:#aeb9c6;border-radius:14px;padding:9px 1px;font-size:13px;white-space:nowrap;font-weight:850;cursor:pointer;min-height:58px;line-height:1.35}
 .rm-tab.active{background:#1f7ae0;color:#fff}
+/* ===== 2026-12-21 Mo：高科技觸控透明感（玻璃擬態）=====
+   只改視覺排列，不動連線/指令/QR 直達邏輯。 */
+html,body{background:#05080f}
+#carplay-remote{background:
+ radial-gradient(120% 70% at 85% -10%,rgba(56,189,248,.28),transparent 55%),
+ radial-gradient(100% 60% at -10% 30%,rgba(45,212,191,.20),transparent 55%),
+ radial-gradient(90% 55% at 110% 85%,rgba(167,139,250,.22),transparent 55%),
+ linear-gradient(165deg,#0a1220 0%,#05080f 55%,#081018 100%)}
+#carplay-remote::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.5;
+ background:linear-gradient(rgba(125,211,252,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(125,211,252,.05) 1px,transparent 1px);
+ background-size:44px 44px;mask-image:radial-gradient(90% 70% at 50% 0%,#000,transparent 75%)}
+.rm-wrap{position:relative;padding:16px 14px 118px}
+.rm-head{padding:10px 4px 14px}
+.rm-head h1{font-size:19px;letter-spacing:.5px;background:linear-gradient(90deg,#fff,#7dd3fc 60%,#5eead4);-webkit-background-clip:text;background-clip:text;color:transparent}
+.rm-conn{padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);font-size:12px}
+.rm-conn.ok{box-shadow:0 0 18px rgba(74,222,128,.35)}
+.rm-power,.rm-btn,.rm-exit{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 24px rgba(0,0,0,.35);transition:transform .12s,background .2s,box-shadow .2s}
+.rm-power.on{background:rgba(34,197,94,.22);border-color:rgba(74,222,128,.7);box-shadow:0 0 22px rgba(74,222,128,.35),inset 0 1px 0 rgba(255,255,255,.3)}
+.rm-status,.rm-card,.rm-lyrics{background:linear-gradient(150deg,rgba(255,255,255,.11),rgba(255,255,255,.045));border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(20px) saturate(170%);-webkit-backdrop-filter:blur(20px) saturate(170%);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 18px 40px rgba(0,0,0,.38);border-radius:24px}
+.rm-status{border-radius:18px;color:#bae6fd}
+.rm-status.err{background:linear-gradient(150deg,rgba(248,113,113,.28),rgba(127,29,29,.35));color:#fecaca}
+.rm-retry{background:linear-gradient(135deg,rgba(56,189,248,.85),rgba(45,212,191,.8));box-shadow:0 12px 30px rgba(56,189,248,.4),inset 0 1px 0 rgba(255,255,255,.45);border-radius:18px}
+.rm-parking-alert{backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-radius:20px}
+/* 待機電源：雙環光暈 */
+.rm-standby-title{letter-spacing:1px;background:linear-gradient(90deg,#fff,#7dd3fc,#5eead4);-webkit-background-clip:text;background-clip:text;color:transparent}
+.rm-standby-power{position:relative;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.22),rgba(56,189,248,.10) 55%,rgba(56,189,248,.04));border:2px solid rgba(125,211,252,.75);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 0 0 14px rgba(56,189,248,.07),0 0 0 30px rgba(56,189,248,.045),0 0 70px rgba(56,189,248,.5),inset 0 2px 0 rgba(255,255,255,.4);animation:rm-pulse 2.6s ease-in-out infinite}
+@keyframes rm-pulse{0%,100%{box-shadow:0 0 0 12px rgba(56,189,248,.08),0 0 0 26px rgba(56,189,248,.04),0 0 55px rgba(56,189,248,.4),inset 0 2px 0 rgba(255,255,255,.4)}50%{box-shadow:0 0 0 18px rgba(56,189,248,.05),0 0 0 38px rgba(56,189,248,.025),0 0 85px rgba(56,189,248,.6),inset 0 2px 0 rgba(255,255,255,.4)}}
+/* 主畫面 */
+.rm-home-time{font-size:44px;letter-spacing:1px;text-shadow:0 0 26px rgba(125,211,252,.45)}
+.rm-home-batt{background:rgba(34,197,94,.18);border:1px solid rgba(74,222,128,.5);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.rm-app{border:1px solid rgba(255,255,255,.28)!important;backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 16px 34px rgba(0,0,0,.4);border-radius:26px;transition:transform .12s}
+.rm-apps .rm-app:nth-child(1){background:linear-gradient(145deg,rgba(244,114,182,.75),rgba(225,29,72,.55))!important}
+.rm-apps .rm-app:nth-child(2){background:linear-gradient(145deg,rgba(251,191,36,.72),rgba(180,83,9,.55))!important}
+.rm-apps .rm-app:nth-child(3){background:linear-gradient(145deg,rgba(52,211,153,.72),rgba(21,128,61,.55))!important}
+.rm-apps .rm-app:nth-child(4){background:linear-gradient(145deg,rgba(96,165,250,.75),rgba(29,78,216,.55))!important}
+.rm-apps .rm-app:nth-child(5){background:linear-gradient(145deg,rgba(45,212,191,.75),rgba(15,118,110,.55))!important}
+/* 音樂 */
+.rm-cover{background:linear-gradient(145deg,rgba(246,196,83,.9),rgba(225,29,72,.85));border:1px solid rgba(255,255,255,.4);box-shadow:0 18px 40px rgba(225,29,72,.4),inset 0 2px 0 rgba(255,255,255,.5);border-radius:26px}
+.rm-bar{background:rgba(255,255,255,.14);height:10px}
+.rm-bar i{background:linear-gradient(90deg,#38bdf8,#5eead4);box-shadow:0 0 14px rgba(56,189,248,.8)}
+.rm-round{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 10px 24px rgba(0,0,0,.35);transition:transform .12s}
+.rm-round.main{background:linear-gradient(150deg,rgba(255,255,255,.96),rgba(186,230,253,.9));box-shadow:0 0 34px rgba(125,211,252,.55),inset 0 2px 0 #fff}
+.rm-btn.active{background:linear-gradient(135deg,rgba(56,189,248,.8),rgba(37,99,235,.75));border-color:rgba(125,211,252,.9);box-shadow:0 0 22px rgba(56,189,248,.5),inset 0 1px 0 rgba(255,255,255,.4)}
+.rm-btn.green.active{background:linear-gradient(135deg,rgba(34,197,94,.75),rgba(21,128,61,.7));border-color:rgba(74,222,128,.9);box-shadow:0 0 22px rgba(34,197,94,.45)}
+.rm-btn.amber.active{background:linear-gradient(135deg,rgba(251,191,36,.75),rgba(180,83,9,.7));border-color:rgba(251,191,36,.9);box-shadow:0 0 22px rgba(251,191,36,.4)}
+.rm-lyrics .line.active{text-shadow:0 0 20px rgba(56,189,248,.85)}
+.rm-volume input{accent-color:#38bdf8}
+/* 清單與車控 */
+.rm-row{background:linear-gradient(150deg,rgba(255,255,255,.09),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,.18);border-radius:18px;transition:transform .12s,background .2s}
+.rm-row.active{background:linear-gradient(135deg,rgba(34,197,94,.5),rgba(21,128,61,.4));border-color:rgba(74,222,128,.8);box-shadow:0 0 24px rgba(34,197,94,.35)}
+.rm-ctl{background:linear-gradient(150deg,rgba(255,255,255,.10),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 14px 30px rgba(0,0,0,.35);border-radius:22px;transition:transform .12s,background .2s,box-shadow .2s}
+.rm-ctl.on{background:linear-gradient(150deg,rgba(34,197,94,.45),rgba(21,128,61,.35));border-color:rgba(74,222,128,.85);box-shadow:0 0 26px rgba(34,197,94,.4),inset 0 1px 0 rgba(255,255,255,.35)}
+.rm-ctl.warn.on{background:linear-gradient(150deg,rgba(248,113,113,.45),rgba(127,29,29,.4));border-color:rgba(248,113,113,.85);box-shadow:0 0 26px rgba(248,113,113,.4)}
+.rm-map{border:1px solid rgba(255,255,255,.25);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 16px 36px rgba(0,0,0,.4)}
+.rm-place{background:rgba(5,12,20,.55);border:1px solid rgba(255,255,255,.25);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.rm-big{border:1px solid rgba(255,255,255,.3);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 16px 36px rgba(0,0,0,.4);border-radius:20px;transition:transform .12s}
+.rm-big.park{background:linear-gradient(135deg,rgba(56,189,248,.85),rgba(2,132,199,.75))}
+.rm-big.go{background:linear-gradient(135deg,rgba(74,222,128,.9),rgba(22,163,74,.8))}
+.rm-big.cancel{background:linear-gradient(135deg,rgba(248,113,113,.55),rgba(127,29,29,.55));color:#fecaca}
+.rm-big:disabled{background:rgba(255,255,255,.08);color:#9fb0c3;box-shadow:none}
+/* 浮動玻璃分頁列 */
+.rm-tabs{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));border:1px solid rgba(255,255,255,.22);border-radius:26px;background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.05));backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 22px 48px rgba(0,0,0,.5);padding:7px 5px}
+.rm-tab{border-radius:19px;transition:background .2s,color .2s,transform .12s}
+.rm-tab.active{background:linear-gradient(150deg,rgba(56,189,248,.85),rgba(37,99,235,.75));box-shadow:0 0 24px rgba(56,189,248,.55),inset 0 1px 0 rgba(255,255,255,.45);color:#fff}
+.rm-tab:active,.rm-app:active,.rm-big:active{transform:scale(.96)}
+@media (prefers-reduced-motion:reduce){.rm-standby-power{animation:none}}
 `;
 
 type RemoteRadioState = typeof radioPlayer.state;

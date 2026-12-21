@@ -63,22 +63,22 @@ export function attachParkedCar(
           const sm = (m as THREE.MeshStandardMaterial).clone();
           // 全域材質保險統一走 materialFallback，新增功能不再漏改。
           const chrome = sm.name === 'Chrome' || sm.name === 'Mirror';
-          normalizeImportedMaterial(sm, { preserveColor: true, emissiveIntensity: 0.18, maxMetalness: chrome ? 0.35 : 0.12 });
+          normalizeImportedMaterial(sm, { preserveColor: true, emissiveIntensity: 0.08, maxMetalness: chrome ? 0.35 : 0.12 });
           if (sm.name.startsWith('Paint')) {
             sm.color.set(color);
             sm.roughness = 0.32;
             sm.metalness = 0.12;
             sm.emissive = new THREE.Color(color);
             sm.emissiveMap = null;
-            sm.emissiveIntensity = 0.22;
+            sm.emissiveIntensity = 0.08;
           } else if (sm.map) {
             sm.emissive = sm.color.clone();
             sm.emissiveMap = null;
-            sm.emissiveIntensity = 0.18;
+            sm.emissiveIntensity = 0.07;
             sm.color.setHex(0xffffff);
           } else if (sm.emissiveIntensity === 0 || sm.emissive.getHex() === 0) {
             sm.emissive = sm.color.clone();
-            sm.emissiveIntensity = 0.14;
+            sm.emissiveIntensity = 0.05;
           }
           sm.needsUpdate = true;
           return sm;

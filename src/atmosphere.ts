@@ -71,8 +71,8 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     hemiSky: new THREE.Color('#cde3fa'),
     hemiGround: new THREE.Color('#6c6252'),
     fogColor: new THREE.Color('#e5d7c6'),
-    sunIntensity: 2.75,
-    hemiIntensity: 1.68,
+    sunIntensity: 2.15,
+    hemiIntensity: 1.28,
     starsOpacity: 0.04,
     nightFactor: 0.04,
     mistBonus: 0.72,
@@ -85,8 +85,8 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     hemiSky: new THREE.Color('#c8e5ff'),
     hemiGround: new THREE.Color('#6b6a57'),
     fogColor: new THREE.Color('#c8e0ef'),
-    sunIntensity: 3.35,
-    hemiIntensity: 1.82,
+    sunIntensity: 2.45,
+    hemiIntensity: 1.32,
     starsOpacity: 0.0,
     nightFactor: 0.0,
     mistBonus: 0.25,
@@ -99,8 +99,8 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     hemiSky: new THREE.Color('#d8efff'),
     hemiGround: new THREE.Color('#73705e'),
     fogColor: new THREE.Color('#b6daf2'),
-    sunIntensity: 3.65,
-    hemiIntensity: 1.92,
+    sunIntensity: 2.65,
+    hemiIntensity: 1.38,
     starsOpacity: 0.0,
     nightFactor: 0.0,
     mistBonus: 0.0,
@@ -113,8 +113,8 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     hemiSky: new THREE.Color('#ecd9b8'),
     hemiGround: new THREE.Color('#6b5d4a'),
     fogColor: new THREE.Color('#d9c9af'),
-    sunIntensity: 3.35,
-    hemiIntensity: 1.72,
+    sunIntensity: 2.45,
+    hemiIntensity: 1.30,
     starsOpacity: 0.0,
     nightFactor: 0.0,
     mistBonus: 0.0,
@@ -127,8 +127,8 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     hemiSky: new THREE.Color('#ffb474'),
     hemiGround: new THREE.Color('#5a4433'),
     fogColor: new THREE.Color('#de9766'),
-    sunIntensity: 3.05,
-    hemiIntensity: 1.54,
+    sunIntensity: 2.35,
+    hemiIntensity: 1.22,
     starsOpacity: 0.1,
     nightFactor: 0.06,
     mistBonus: 0.05,
@@ -141,8 +141,8 @@ const SKY_KEYFRAMES: SkyKeyframe[] = [
     hemiSky: new THREE.Color('#707cb0'),
     hemiGround: new THREE.Color('#342d38'),
     fogColor: new THREE.Color('#5a4663'),
-    sunIntensity: 1.72,
-    hemiIntensity: 1.3,
+    sunIntensity: 1.45,
+    hemiIntensity: 1.18,
     starsOpacity: 0.64,
     nightFactor: 0.56,
     mistBonus: 0.08,
@@ -167,7 +167,7 @@ const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
   clear: {
     label: '晴朗',
     icon: '☀',
-    fogDensity: 0.0046,
+    fogDensity: 0.0024,
     fogTint: new THREE.Color('#ffffff'),
     fogTintWeight: 0.0,
     skyDesat: 0.0,
@@ -183,9 +183,9 @@ const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
   mist: {
     label: '晨霧',
     icon: '〰',
-    fogDensity: 0.0155,
+    fogDensity: 0.0105,
     fogTint: new THREE.Color('#dce4ec'),
-    fogTintWeight: 0.42,
+    fogTintWeight: 0.30,
     skyDesat: 0.28,
     skyDarken: 0.96,
     cloudCover: 0.42,
@@ -199,32 +199,32 @@ const WEATHER_CONFIGS: Record<WeatherType, WeatherConfig> = {
   cloudy: {
     label: '微風多雲',
     icon: '☁',
-    fogDensity: 0.0074,
+    fogDensity: 0.0034,
     fogTint: new THREE.Color('#a8b6c7'),
-    fogTintWeight: 0.28,
+    fogTintWeight: 0.16,
     skyDesat: 0.36,
     skyDarken: 0.86,
     cloudCover: 0.72,
     sunTransmit: 0.46,
     hemiScale: 0.94,
     starMask: 0.3,
-    mistAlpha: 0.12,
+    mistAlpha: 0.04,
     rainIntensity: 0.0,
     windBoost: 0.28,
   },
   rain: {
     label: '細雨',
     icon: '☂',
-    fogDensity: 0.0118,
+    fogDensity: 0.0062,
     fogTint: new THREE.Color('#6f8299'),
-    fogTintWeight: 0.45,
+    fogTintWeight: 0.30,
     skyDesat: 0.55,
     skyDarken: 0.72,
     cloudCover: 0.92,
     sunTransmit: 0.24,
     hemiScale: 0.88,
     starMask: 0.1,
-    mistAlpha: 0.28,
+    mistAlpha: 0.16,
     rainIntensity: 1.0,
     windBoost: 0.42,
   },
@@ -522,7 +522,7 @@ export class AtmosphereSystem {
     this.mistMat = new THREE.PointsMaterial({
       map: this.createMistTexture(),
       color: '#eef3f7',
-      size: 13.5,
+      size: 11.0,
       sizeAttenuation: true,
       transparent: true,
       opacity: 0.0,
@@ -707,7 +707,7 @@ export class AtmosphereSystem {
     const wb = WEATHER_CONFIGS[this.targetWeather];
     const wk = THREE.MathUtils.smoothstep(this.weatherBlend, 0, 1);
 
-    const fogDensity = (THREE.MathUtils.lerp(wa.fogDensity, wb.fogDensity, wk) + dawnMistBonus * 0.0042) * (this.fogEnabled ? 1 : 0.1);
+    const fogDensity = (THREE.MathUtils.lerp(wa.fogDensity, wb.fogDensity, wk) + dawnMistBonus * 0.0016) * (this.fogEnabled ? 1 : 0.1);
     const fogTintWeight = THREE.MathUtils.lerp(wa.fogTintWeight, wb.fogTintWeight, wk);
     this.cFogTint.lerpColors(wa.fogTint, wb.fogTint, wk);
     const skyDesat = THREE.MathUtils.lerp(wa.skyDesat, wb.skyDesat, wk);
@@ -717,7 +717,7 @@ export class AtmosphereSystem {
     const hemiScale = THREE.MathUtils.lerp(wa.hemiScale, wb.hemiScale, wk);
     const starMask = THREE.MathUtils.lerp(wa.starMask, wb.starMask, wk);
     this.mistIntensity = this.fogEnabled ? THREE.MathUtils.clamp(
-      THREE.MathUtils.lerp(wa.mistAlpha, wb.mistAlpha, wk) + dawnMistBonus * 0.55,
+      THREE.MathUtils.lerp(wa.mistAlpha, wb.mistAlpha, wk) + dawnMistBonus * 0.35,
       0,
       1
     ) : 0;
@@ -885,8 +885,8 @@ export class AtmosphereSystem {
     const showMist = this.mistIntensity > 0.05;
     this.mistPoints.visible = showMist;
     if (showMist) {
-      this.mistMat.opacity = this.mistIntensity * (0.22 - this.nightFactor * 0.08);
-      this.mistMat.color.copy(this.cFog).lerp(new THREE.Color('#ffffff'), 0.45);
+      this.mistMat.opacity = this.mistIntensity * (0.13 - this.nightFactor * 0.05);
+      this.mistMat.color.copy(this.cFog).lerp(new THREE.Color('#ffffff'), 0.20);
       const posAttr = this.mistPoints.geometry.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
       for (let i = 0; i < this.mistCount; i++) {
