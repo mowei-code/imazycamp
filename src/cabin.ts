@@ -122,6 +122,29 @@ export class CamperCabinSystem {
       'GlassSideR_Front',
       'GlassSideR_Rear',
     ]);
+    // 滑門與車身同薄荷綠（2026-12-22 Mo 截圖：滑門漏改成淡色）。
+    // upgrades GLB 的 UpgSagePaint 與車身 VanSagePaint 原本同色，
+    // 車身加深後這裡必須同步，否則整扇門像換過的異色門。
+    {
+      const seen = new Set<THREE.Material>();
+      upgradesModel.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!m || seen.has(m) || m.name !== 'UpgSagePaint') continue;
+          seen.add(m);
+          const sm = m as THREE.MeshStandardMaterial;
+          sm.color.set('#7cc4a2');
+          sm.emissive.set('#7cc4a2');
+          sm.emissiveMap = null;
+          sm.emissiveIntensity = 0.035;
+          sm.roughness = Math.min(sm.roughness, 0.34);
+          sm.metalness = Math.min(sm.metalness, 0.08);
+          sm.needsUpdate = true;
+        }
+      });
+    }
     upgradesModel.traverse((obj) => {
       if (hideUpgradeNames.has(obj.name)) {
         obj.visible = false;

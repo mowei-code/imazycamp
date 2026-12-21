@@ -167,9 +167,9 @@ export class CampervanController {
     // 保險色同色低強度，夜間可讀但不再形成白膜。
     {
       const paint: Record<string, string> = {
-        VanSagePaint: '#5fae8b',
-        VanSageDark: '#3f7d63',
-        VanRoofCapWhite: '#5fae8b',
+        VanSagePaint: '#7cc4a2',
+        VanSageDark: '#579b7c',
+        VanRoofCapWhite: '#7cc4a2',
       };
       const seen = new Set<THREE.Material>();
       vanModel.traverse((obj) => {

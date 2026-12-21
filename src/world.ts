@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Obstacle } from './types';
 import { getRoadCenterZ, getShoreZ, getTerrainHeight, getMountainBlend, getMountainRoadDistance, MOUNTAIN_CAMP, MOUNTAIN_OVERLOOK } from './terrain';
-import { applyTreeWind, applyWindSway } from './vegetation';
+import { applyTreeWind, applyWindSway, enhanceImportedPine } from './vegetation';
 import { normalizeImportedModel } from './materialFallback';
 
 export interface LoadedModels {
@@ -95,6 +95,7 @@ export async function loadAllModels(): Promise<LoadedModels> {
 
   const models = Object.fromEntries(entries) as unknown as LoadedModels;
   // 樹冠／棕櫚葉隨風微飄（材質共享，clone 全部生效）
+  enhanceImportedPine(models.pineTree);
   applyTreeWind(models.pineTree);
   applyTreeWind(models.palmTree);
   return models;

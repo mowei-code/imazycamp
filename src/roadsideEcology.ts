@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Obstacle } from './types';
 import { getRoadCenterZ, getShoreZ, getTerrainHeight } from './terrain';
 import { applyWindSway } from './vegetation';
@@ -19,6 +20,54 @@ import { applyWindSway } from './vegetation';
 // 灌木／花叢／草叢／小樹生態植栽，全部 instanced 共享材質、
 // 隨風微飄。觀景坪與步道可步行（無碰撞），只有長椅／牌／灌木
 // 本體有小碰撞；不擋海岸公路、停車場與營地動線。
+
+
+// 細緻植栽幾何（2026-12-22 Mo）：彎垂葉片／多葉草叢／蕨葉，
+// 取代單一圓錐，全部 instanced 共用幾何、無新貼圖。
+function frondGeometry(len = 3.1, width = 0.55): THREE.BufferGeometry {
+  const seg = 7;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= seg; i++) {
+    const t = i / seg;
+    const y = t * len;
+    const droop = -Math.pow(t, 2.1) * len * 0.34;
+    const w = width * Math.sin(Math.min(1, t * 1.25) * Math.PI * 0.62) * (1 - t * 0.72);
+    pos.push(-w, y, droop, 0, y, droop + 0.07, w, y, droop);
+    if (i < seg) {
+      const a = i * 3;
+      idx.push(a, a + 3, a + 1, a + 1, a + 3, a + 4, a + 1, a + 4, a + 2, a + 2, a + 4, a + 5);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+function grassGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    const blade = new THREE.ConeGeometry(0.035, 0.62, 4);
+    blade.translate(0, 0.31, 0);
+    blade.rotateZ(0.28 + (i % 3) * 0.13);
+    blade.rotateY(a);
+    blade.translate(Math.cos(a) * 0.07, 0, Math.sin(a) * 0.07);
+    parts.push(blade);
+  }
+  return mergeGeometries(parts)!;
+}
+function fernGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 8; i++) {
+    const leaf = frondGeometry(0.72, 0.16);
+    leaf.rotateZ(0.85);
+    leaf.rotateY((i / 8) * Math.PI * 2);
+    parts.push(leaf);
+  }
+  return mergeGeometries(parts)!;
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -264,14 +313,15 @@ export class RoadsideEcologySystem {
       const colP = new THREE.Color();
       const trunkMat = std('#8a6a4a', 0.95);
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.11, 0.19, 5.6, 7), trunkMat, palmSpots.length);
-      const frondMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, emissive: '#ffffff', emissiveIntensity: 0.05 });
+      const frondMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, emissive: '#ffffff', emissiveIntensity: 0.05, side: THREE.DoubleSide });
       applyWindSway(frondMat, 1.4, 0.07);
-      const frondsPerPalm = 8;
-      const frondGeo = new THREE.ConeGeometry(0.52, 3.1, 5);
-      frondGeo.translate(0, 1.55, 0);
+      const frondsPerPalm = 12;
+      const frondGeo = frondGeometry(3.15, 0.58);
       const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palmSpots.length * frondsPerPalm);
       const coconuts = new THREE.InstancedMesh(
         new THREE.SphereGeometry(0.14, 7, 6), std('#6b8f3e', 0.8), palmSpots.length * 3);
+      const rings = new THREE.InstancedMesh(
+        new THREE.TorusGeometry(0.16, 0.028, 5, 10), std('#6f5138', 0.95), palmSpots.length * 6);
       const FROND = ['#2e8b57', '#37a05e', '#2f7d4f', '#45b06a'];
       palmSpots.forEach((palm, i) => {
         const topX = palm.x + Math.sin(palm.lean) * 5.6 * palm.s;
@@ -286,7 +336,7 @@ export class RoadsideEcologySystem {
           dummyP.position.set(topX, topY, palm.z);
           // 葉片向外垂散：先繞 Z 傾 1.15rad 再繞 Y 分散方向
           dummyP.rotation.set(0, a, 1.18 + rng() * 0.35, 'YXZ');
-          dummyP.scale.set(1.35, palm.s * (0.95 + rng() * 0.3), 0.42);
+          dummyP.scale.set(1.15, palm.s * (0.92 + rng() * 0.32), 1);
           dummyP.updateMatrix();
           fronds.setMatrixAt(i * frondsPerPalm + f, dummyP.matrix);
           fronds.setColorAt(i * frondsPerPalm + f, colP.set(FROND[Math.floor(rng() * FROND.length)]));
@@ -299,11 +349,19 @@ export class RoadsideEcologySystem {
           dummyP.updateMatrix();
           coconuts.setMatrixAt(i * 3 + c, dummyP.matrix);
         }
+        for (let r = 0; r < 6; r++) {
+          const t = 0.16 + r * 0.15;
+          dummyP.position.set(palm.x + (topX - palm.x) * t, palm.y + (topY - palm.y) * t, palm.z);
+          dummyP.rotation.set(Math.PI / 2, 0, -palm.lean);
+          dummyP.scale.setScalar(palm.s * (1.12 - t * 0.35));
+          dummyP.updateMatrix();
+          rings.setMatrixAt(i * 6 + r, dummyP.matrix);
+        }
         this.obstacles.push({ x: palm.x, z: palm.z, radius: 0.38, label: '椰子樹' });
       });
       trunk.castShadow = fronds.castShadow = true;
       trunk.receiveShadow = true;
-      this.group.add(trunk, fronds, coconuts);
+      this.group.add(trunk, fronds, coconuts, rings);
     }
 
     // ---------- instanced 植栽（隨風微飄） ----------
@@ -335,17 +393,22 @@ export class RoadsideEcologySystem {
     buildBatch(new THREE.IcosahedronGeometry(0.62, 1), shrubPts,
       (s) => 0.34 * s, (s) => [s * 1.25, s * 0.78, s * 1.1], 0.75, 0.035);
     for (const p of shrubPts) if (p.s > 0.95) this.obstacles.push({ x: p.x, z: p.z, radius: 0.55 * p.s, label: '灌木' });
-    // 花叢：小球花頭（莖由草叢襯底）
-    buildBatch(new THREE.IcosahedronGeometry(0.075, 0), flowerPts,
-      (s) => 0.34 * s, (s) => [s, s * 0.85, s], 0.4, 0.04, 0.7);
-    // 草叢：細長錐
-    const grassGeo = new THREE.ConeGeometry(0.17, 0.62, 5);
-    grassGeo.translate(0, 0.28, 0);
-    buildBatch(grassGeo, grassPts, () => 0, (s) => [s, s, s], 0.6, 0.055);
-    // 蕨類：寬扁錐
-    const fernGeo = new THREE.ConeGeometry(0.42, 0.55, 7);
-    fernGeo.translate(0, 0.24, 0);
-    buildBatch(fernGeo, fernPts, () => 0, (s) => [s, s * 0.9, s], 0.55, 0.045);
+    // 灌木第二層小團，輪廓不規則不像一顆球
+    buildBatch(new THREE.IcosahedronGeometry(0.44, 1), shrubPts,
+      (s) => 0.62 * s, (s) => [s * 0.95, s * 0.62, s * 0.9], 0.85, 0.04);
+    // 花叢：綠莖＋花頭
+    {
+      const stemGeo = new THREE.CylinderGeometry(0.016, 0.024, 0.42, 5);
+      stemGeo.translate(0, 0.21, 0);
+      const stemPts = flowerPts.map((p) => ({ ...p, c: '#4d8a3e' }));
+      buildBatch(stemGeo, stemPts, () => 0, (s) => [s, s, s], 0.42, 0.04);
+    }
+    buildBatch(new THREE.IcosahedronGeometry(0.085, 1), flowerPts,
+      (s) => 0.44 * s, (s) => [s, s * 0.78, s], 0.5, 0.045, 0.7);
+    // 草叢：九片彎葉；蕨類：八片垂葉
+    buildBatch(grassGeometry(), grassPts, () => 0, (s) => [s, s, s], 0.62, 0.055);
+    const fernMatPts = fernPts;
+    buildBatch(fernGeometry(), fernMatPts, () => 0.02, (s) => [s, s, s], 0.55, 0.045);
 
     scene.add(this.group);
   }

@@ -5,7 +5,7 @@ import type { GearType, Obstacle } from './types';
 import { attachParkedCar } from './parkedCars';
 import { PAID_PARKING_LOTS } from './parkingLots';
 import { normalizeImportedMaterial, normalizeImportedModel, prepareTextureForIPad } from './materialFallback';
-import { applyWindSway } from './vegetation';
+import { applyWindSway, buildDetailedTrees, type DetailedTreePoint } from './vegetation';
 import {
   CONNECTOR_LENGTH, CONNECTOR_MERGE_ARC, CONNECTOR_RAIL_OFFSET, CONNECTOR_SOUTH_ARC,
   connectorHeightAtArc, getConnectorPointAtArc, getConnectorProgress,
@@ -3461,11 +3461,9 @@ export class JourneySystem {
       // 南端西側護欄在聯絡小路大彎前結束（車要西彎進小路），東側延到彎道後
       railSeg(cursor, side < 0 ? -1472 : -1502);
     }
-    // 松樹（instanced）西側山坡＋東側零星
+    // 細緻樹木（樹幹／分枝／多團樹冠 instanced）西側山坡＋東側零星
     const treeCount = 130;
-    const trunkIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.1, 7), mat(0x6b4f30), treeCount);
-    const crownIM = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 3.1, 8), (() => { const cm = mat(0x3e7d4e); applyWindSway(cm, 1.55, 0.05); return cm; })(), treeCount);
-    const dummy = new THREE.Object3D();
+    const treePts: DetailedTreePoint[] = [];
     let seed = 7;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -3475,13 +3473,9 @@ export class JourneySystem {
       const west = i % 4 !== 0;
       let tx = HIGHWAY_X + (west ? -9 - rand() * 26 : 8.5 + rand() * 4);
       let tz = HIGHWAY_START_Z - rand() * (len - 40);
-      // 家門口彎曲車道淨空：東側近家路段不長樹擋車道
       if (!west && tz > -88) tz = -92 - (i % 12) * 4;
-      // 聯絡小路走廊不要長樹（南端大彎一帶）
       if (getConnectorProgress(tx, tz).dist < 9) tx = HIGHWAY_X - 36;
-      // 家前停車場不要長樹
       if (tx > 176 && tx < 204 && tz > -33 && tz < -6) tx -= 28;
-      // 收費充電停車場不要長樹（格位／通道／閘門淨空）
       for (const lot of PAID_PARKING_LOTS) {
         if ((lot.id === 'familymart' || lot.id === 'seven') &&
             tx > lot.bounds.minX - 10 && tx < lot.bounds.maxX + 4 &&
@@ -3489,24 +3483,16 @@ export class JourneySystem {
           tx += lot.id === 'familymart' ? 22 : -28;
         }
       }
-      // 便利商店建築／停車區不要長樹
       for (const st of HIGHWAY_STORES) {
         if (Math.abs(tz - st.z) < 20 && Math.sign(tx - HIGHWAY_X) === st.side && Math.abs(tx - HIGHWAY_X) < 30) {
           tx = HIGHWAY_X + st.side * 34;
         }
       }
       const s = 0.85 + rand() * 0.9;
-      dummy.position.set(tx, fy + 0.55 * s, tz);
-      dummy.scale.setScalar(s);
-      dummy.rotation.y = rand() * Math.PI;
-      dummy.updateMatrix();
-      trunkIM.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = fy + (1.1 + 1.45) * s;
-      dummy.updateMatrix();
-      crownIM.setMatrixAt(i, dummy.matrix);
+      treePts.push({ x: tx, y: fy, z: tz, s, rot: rand() * Math.PI });
     }
-    trunkIM.castShadow = crownIM.castShadow = true;
-    g.add(trunkIM, crownIM);
+    g.add(buildDetailedTrees(treePts));
+    const dummy = new THREE.Object3D();
     // 路燈（instanced 桿＋燈頭）；停車區內的路燈移出淨空（2026-12-14
     // Mo 截圖：機器人咖啡停車時路燈桿穿過車身）。
     const lampCount = 30;
@@ -3782,21 +3768,9 @@ export class JourneySystem {
         if (tz > -175) this.connectorTreeObstacles.push({ x: tx, z: tz });
       }
     }
-    const trunkIM = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 1.1, 7), mat(0x6b4f30), treePts.length);
-    const crownIM = new THREE.InstancedMesh(new THREE.ConeGeometry(1.25, 3.1, 8), (() => { const cm = mat(0x3e7d4e); applyWindSway(cm, 1.55, 0.05); return cm; })(), treePts.length);
-    treePts.forEach((pt, i) => {
-      const gy = getTerrainHeight(pt.x, pt.z);
-      dummy.position.set(pt.x, gy + 0.55 * pt.s, pt.z);
-      dummy.scale.setScalar(pt.s);
-      dummy.rotation.set(0, rand() * Math.PI, 0);
-      dummy.updateMatrix();
-      trunkIM.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = gy + (1.1 + 1.45) * pt.s;
-      dummy.updateMatrix();
-      crownIM.setMatrixAt(i, dummy.matrix);
-    });
-    trunkIM.castShadow = crownIM.castShadow = true;
-    g.add(trunkIM, crownIM);
+    g.add(buildDetailedTrees(treePts.map((pt) => ({
+      x: pt.x, y: getTerrainHeight(pt.x, pt.z), z: pt.z, s: pt.s, rot: rand() * Math.PI,
+    }))));
     // 路燈（交錯兩側）
     const lampPts: { x: number; y: number; z: number; nx: number; nz: number }[] = [];
     for (let a = 150, i = 0; a < L - 90; a += 115, i++) {
