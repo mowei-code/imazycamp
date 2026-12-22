@@ -1180,6 +1180,32 @@ async function bootstrap(): Promise<void> {
     audio.playDoor();
   };
 
+  // 駕駛座往回看後座／後艙（2026-12-22 Mo）：白點真的朝向車尾時，
+  // 停妥且引擎熄火才顯示「走到後艙活動」；引擎運轉或車還在動就
+  // 明確禁止，不能一邊啟動一邊離開駕駛座。headLookYaw 可 360°，
+  // 用 cos 判斷朝向：cos < -0.55 代表視線已明確轉向後半部車廂。
+  const driverLookingRear = (): boolean =>
+    state.mode === 'driving' && state.cameraView === 'first' &&
+    Math.cos(van.headLookYaw) < -0.55;
+  const driverCanWalkToCabin = (): boolean =>
+    driverLookingRear() && !engineOn && Math.abs(van.speed) < 0.3 &&
+    !pendingFrontDoor && !pendingSlidingDoor;
+  const walkDriverToCabin = (): boolean => {
+    if (!driverLookingRear()) return false;
+    if (!driverCanWalkToCabin()) {
+      hud.showToast(
+        engineOn
+          ? '🔑 引擎運轉中不能離開駕駛座走去後艙 — 先停妥熄火'
+          : '🚐 車還沒停穩，不能走去後艙 — 先停妥再熄火',
+        2800,
+      );
+      return false;
+    }
+    enterCabin();
+    hud.showToast('🏠 已從駕駛座走到後艙 — 可在車內活動，搖桿走動、白點操作設備', 3200);
+    return true;
+  };
+
   /** 每幀檢查滑門進出流程：門開到位就進／出車廂，然後把門關上。 */
   const processPendingSlidingDoor = () => {
     if (!pendingSlidingDoor) return;
@@ -4386,6 +4412,12 @@ async function bootstrap(): Promise<void> {
     }
 
     if (state.mode === 'driving') {
+      // 往回看後座時 E／白點／觸控鍵都走入後艙；引擎啟動中只提示禁止，
+      // 不會誤觸下車。
+      if (driverLookingRear()) {
+        walkDriverToCabin();
+        return;
+      }
       // 白點指到駕駛座儀表／CarPlay／方向燈按鈕列：先操作儀表，而不是下車。
       if (operateDashboardAim()) return;
       if (Math.abs(van.speed) > 4.5) {
@@ -8384,6 +8416,41 @@ async function bootstrap(): Promise<void> {
       Math.hypot(van.x - lot.gate.x, van.z - lot.gate.z) < 11) ?? null;
     const paidPromptActive = state.mode === 'driving' && autopilot.status === 'off' &&
       (!!paidHere || !!paidGateLot);
+    // 駕駛座往回看後艙：這個明確視線意圖優先於一般公路／營地／
+    // 自動停車提示；繳費提示仍在下方覆蓋，避免擋住出場繳費。
+    const driverRearPromptActive = driverLookingRear();
+    if (driverRearPromptActive) {
+      if (driverCanWalkToCabin() && autopilot.status === 'off') {
+        promptText = touchOn
+          ? '🏠 已熄火停妥 — 點「走到後艙活動」，在車內走動使用設備'
+          : '🏠 已熄火停妥 — 按 E 走到後艙活動，在車內走動使用設備';
+        promptAction = () => { walkDriverToCabin(); };
+        touchActions.unshift({
+          id: 'driver_cabin',
+          label: '🏠 走到後艙活動',
+          variant: 'primary',
+          onPress: () => { walkDriverToCabin(); },
+        });
+      } else {
+        const canShutOff = engineOn && Math.abs(van.speed) < 0.3 && autopilot.status === 'off';
+        promptText = autopilot.status !== 'off'
+          ? '🤖 自動駕駛中不能離開駕駛座走去後艙 — 先取消自動駕駛並停妥熄火'
+          : engineOn
+            ? '🔑 引擎運轉中不能走去後艙 — 先停妥熄火，再往回看後座'
+            : '🚐 車還沒停穩，不能走去後艙 — 先停妥再熄火';
+        promptAction = canShutOff
+          ? () => { toggleEngine(); }
+          : () => { walkDriverToCabin(); };
+        if (canShutOff && !touchActions.some((a) => a.id === 'engine_key')) {
+          touchActions.unshift({
+            id: 'engine_key',
+            label: '🔑 熄火',
+            variant: 'primary',
+            onPress: () => { toggleEngine(); },
+          });
+        }
+      }
+    }
     if (paidPromptActive && paidHere && Math.abs(van.speed) < 0.8) {
       const { lot, stall } = paidHere;
       const charging = paidSessions.get(lot.id)?.chargingStallId === stall.id;
@@ -8407,7 +8474,7 @@ async function bootstrap(): Promise<void> {
         onPress: () => { payPaidParking(paidGateLot); },
       });
     }
-    if (state.mode === 'driving' && autopilot.status === 'off' && !homeFeePromptActive && !paidPromptActive) {
+    if (state.mode === 'driving' && autopilot.status === 'off' && !homeFeePromptActive && !paidPromptActive && !driverRearPromptActive) {
       const stall = aimedAutoParkStall();
       if (stall) {
         promptText = stall.occupied
@@ -8467,6 +8534,8 @@ async function bootstrap(): Promise<void> {
         'passenger_carplay',
         'exit_passenger',
         'passenger_cabin',
+        'driver_cabin',
+        'engine_key',
         'toggle_awning',
         'edit_hovered',
         'equip_guitar',
@@ -8735,6 +8804,21 @@ async function bootstrap(): Promise<void> {
     slidingDoorAlpha: () => cabin.slidingDoorAlpha,
     enterCabin,
     exitCabin,
+    walkDriverToCabin,
+    setDriverHeadLook: (yaw: number, pitch = -0.04) => {
+      van.headLookYaw = yaw;
+      van.headLookPitch = pitch;
+      stepSimulation(1 / 60);
+      renderer.render(scene, camera);
+      return { yaw: van.headLookYaw, pitch: van.headLookPitch };
+    },
+    getDriverCabinAccess: () => ({
+      lookingRear: driverLookingRear(),
+      canWalk: driverCanWalkToCabin() && autopilot.status === 'off',
+      engineOn, speed: van.speed, headLookYaw: van.headLookYaw,
+      mode: state.mode, cameraView: state.cameraView,
+      autopilot: autopilot.status,
+    }),
     enterTent: () => enterTent(),
     exitTent,
     toggleCabinLight,

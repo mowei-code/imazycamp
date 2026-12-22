@@ -73,15 +73,39 @@ function partMatrix(
   return _m;
 }
 
+type Vec3Tuple = [number, number, number];
+
+/** 膠囊部位連接兩個局部關節點（大腿／小腿／上臂／前臂），不再用單根直棍假裝四肢。 */
+function limbMatrix(
+  px: number, py: number, pz: number, yaw: number,
+  a: Vec3Tuple, b: Vec3Tuple, radius: number,
+): THREE.Matrix4 {
+  const av = new THREE.Vector3(...a);
+  const bv = new THREE.Vector3(...b);
+  const dir = bv.clone().sub(av);
+  const len = Math.max(0.01, dir.length());
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0), dir.normalize(),
+  );
+  const mid = av.add(bv).multiplyScalar(0.5);
+  const local = new THREE.Matrix4().compose(
+    mid, q, new THREE.Vector3(radius * 2, len / 2, radius * 2),
+  );
+  // local 已含 mid，世界平移只加人物原點，避免 mid 被套兩次。
+  return new THREE.Matrix4().makeTranslation(px, py, pz)
+    .multiply(new THREE.Matrix4().makeRotationY(yaw)).multiply(local);
+}
+
 class PartBatch {
   mesh: THREE.InstancedMesh;
   private i = 0;
-  constructor(geo: THREE.BufferGeometry, count: number, rough = 0.82, metalness = 0, emissiveIntensity = 0.07) {
+  constructor(geo: THREE.BufferGeometry, count: number, rough = 0.82, metalness = 0, emissiveIntensity = 0.07, opacity = 1) {
     // 白底＋instanceColor；emissive 微量平色保險，夜間人物不變黑，
     // 且不使用任何貼圖，不會重演材質消失。
     const mat = new THREE.MeshStandardMaterial({
       color: '#ffffff', roughness: rough, metalness,
       emissive: '#ffffff', emissiveIntensity,
+      transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, count);
     this.mesh.castShadow = true;
@@ -132,6 +156,14 @@ export class CoastalLifeSystem {
   private batches: PartBatch[] = [];
   private surferPartStart = 0;
   private boardBatch!: PartBatch;
+  private surferForearmL!: PartBatch;
+  private surferForearmR!: PartBatch;
+  private surferShinL!: PartBatch;
+  private surferShinR!: PartBatch;
+  private surferFeet!: PartBatch;
+  private surferHands!: PartBatch;
+  private surferFoam!: PartBatch;
+  private surferWave!: PartBatch;
   private elapsed = 0;
 
   constructor(scene: THREE.Scene) {
@@ -213,7 +245,7 @@ export class CoastalLifeSystem {
     for (const [x, off] of surferSpots) {
       this.surfers.push({
         x, z: getShoreZ(x) + off, phase: rng() * Math.PI * 2,
-        speed: 0.55 + rng() * 0.5, dir: rng() < 0.5 ? 1 : -1,
+        speed: 1.65 + rng() * 0.75, dir: rng() < 0.5 ? 1 : -1,
         skin: pick(SKINS), hair: pick(HAIRS), top: pick(SWIM), bottom: pick(SWIM),
         board: pick(SWIM), axis: 'x', baseY: 0.12, range: [-112, 112],
       });
@@ -229,7 +261,7 @@ export class CoastalLifeSystem {
     for (const [x, z, rMin, rMax] of highwaySurferSpots) {
       this.surfers.push({
         x, z, phase: rng() * Math.PI * 2,
-        speed: 0.55 + rng() * 0.5, dir: rng() < 0.5 ? 1 : -1,
+        speed: 1.35 + rng() * 0.6, dir: rng() < 0.5 ? 1 : -1,
         skin: pick(SKINS), hair: pick(HAIRS), top: pick(SWIM), bottom: pick(SWIM),
         board: pick(SWIM), axis: 'z', baseY: 1.79, range: [rMin, rMax],
       });
@@ -269,8 +301,23 @@ export class CoastalLifeSystem {
     const legR = new PartBatch(capsule, total);
     const hat = new PartBatch(new THREE.CylinderGeometry(0.5, 0.56, 0.32, 10), total);
     this.batches = [head, hair, torso, hips, armL, armR, legL, legR, hat];
-    this.boardBatch = new PartBatch(sphere, this.surfers.length + 14, 0.55);
+    // 每位衝浪者兩片板面（板身＋中央彩條），其餘 14 片是沙灘備用板。
+    this.boardBatch = new PartBatch(sphere, this.surfers.length * 2 + 14, 0.5, 0, 0.08);
     this.batches.push(this.boardBatch);
+    // 衝浪專用關節與水花：前臂／小腿／腳掌／手掌、浪面與尾跡泡沫。
+    // 全部 instanced 平色，不加貼圖，iPad 不增加材質上傳負擔。
+    this.surferForearmL = new PartBatch(capsule, this.surfers.length);
+    this.surferForearmR = new PartBatch(capsule, this.surfers.length);
+    this.surferShinL = new PartBatch(capsule, this.surfers.length);
+    this.surferShinR = new PartBatch(capsule, this.surfers.length);
+    this.surferFeet = new PartBatch(new THREE.BoxGeometry(1, 1, 1), this.surfers.length * 2);
+    this.surferHands = new PartBatch(sphere, this.surfers.length * 2);
+    this.surferFoam = new PartBatch(sphere, this.surfers.length * 10, 0.35, 0, 0.18, 0.62);
+    this.surferWave = new PartBatch(sphere, this.surfers.length, 0.28, 0, 0.1, 0.34);
+    this.batches.push(
+      this.surferForearmL, this.surferForearmR, this.surferShinL, this.surferShinR,
+      this.surferFeet, this.surferHands, this.surferFoam, this.surferWave,
+    );
 
     const addPerson = (
       px: number, py: number, pz: number, yaw: number, pose: Pose, sc: number,
@@ -344,10 +391,24 @@ export class CoastalLifeSystem {
       const yaw0 = s.axis === 'x'
         ? (s.dir > 0 ? Math.PI / 2 : -Math.PI / 2)
         : (s.dir > 0 ? 0 : Math.PI);
-      addPerson(s.x, s.baseY, s.z, yaw0, 'stand', 0.98,
+      const bodyYaw0 = s.axis === 'x' ? Math.PI : -Math.PI / 2;
+      addPerson(s.x, s.baseY, s.z, bodyYaw0, 'stand', 0.98,
         s.skin, s.top, s.bottom, s.hair, false, false);
-      this.boardBatch.add(partMatrix(s.x, s.baseY - 0.07, s.z, yaw0,
-        0, 0, 0, 0, 0, 0, 0.55, 0.09, 2.3), s.board);
+      this.boardBatch.add(partMatrix(s.x, s.baseY - 0.04, s.z, yaw0,
+        0, 0, 0, 0, 0, 0, 0.58, 0.075, 2.58), s.board);
+      this.boardBatch.add(partMatrix(s.x, s.baseY + 0.005, s.z, yaw0,
+        0, 0, 0, 0, 0, 0, 0.16, 0.035, 2.28), '#ffffff');
+      for (const batch of [this.surferForearmL, this.surferForearmR, this.surferShinL, this.surferShinR]) {
+        batch.add(partMatrix(s.x, s.baseY - 5, s.z, bodyYaw0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001), s.skin);
+      }
+      for (let k = 0; k < 2; k++) {
+        this.surferFeet.add(partMatrix(s.x, s.baseY - 5, s.z, bodyYaw0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001), s.skin);
+        this.surferHands.add(partMatrix(s.x, s.baseY - 5, s.z, bodyYaw0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001), s.skin);
+      }
+      for (let k = 0; k < 10; k++) {
+        this.surferFoam.add(partMatrix(s.x, s.baseY - 5, s.z, yaw0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001), '#ffffff');
+      }
+      this.surferWave.add(partMatrix(s.x, s.baseY - 5, s.z, yaw0, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001), '#37b6c9');
     }
     // 沙灘上靠著的備用衝浪板（靜態）
     for (const [x, col] of [[-60, '#f2a03d'], [-36, '#1f8ac0'], [66, '#e14b4b'], [85, '#37b06f']] as [number, string][]) {
@@ -771,7 +832,7 @@ export class CoastalLifeSystem {
   }
 
   /** 除錯／驗證用：活動數量與船位。 */
-  getInfo(): { obstacles: number; surfers: number; sailboats: number; shipX: number; ferryX: number; highwayPeople: number; highwaySurfers: number; highwayShips: number[]; walkers: number; traffic: number; trafficMinGap: number; trafficBraking: number; trafficPositions: { x: number; z: number; dir: number; speed: number }[] } {
+  getInfo(): { obstacles: number; surfers: number; sailboats: number; shipX: number; ferryX: number; highwayPeople: number; highwaySurfers: number; highwayShips: number[]; walkers: number; traffic: number; trafficMinGap: number; trafficBraking: number; trafficPositions: { x: number; z: number; dir: number; speed: number }[]; surferPositions: { x: number; z: number; axis: string; dir: number; speed: number }[] } {
     return {
       obstacles: this.obstacles.length, surfers: this.surfers.length,
       sailboats: this.sailboats.length,
@@ -781,6 +842,7 @@ export class CoastalLifeSystem {
       trafficMinGap: Number(this.trafficMinGap.toFixed(2)),
       trafficBraking: this.traffic.filter((c) => c.braking).length,
       trafficPositions: this.traffic.map((c) => ({ x: c.laneX, z: Number(c.z.toFixed(1)), dir: c.dir, speed: Number(c.speed.toFixed(1)) })),
+      surferPositions: this.surfers.map((s) => ({ x: Number(s.x.toFixed(1)), z: Number(s.z.toFixed(1)), axis: s.axis, dir: s.dir, speed: Number(s.speed.toFixed(2)) })),
     };
   }
 
@@ -838,7 +900,9 @@ export class CoastalLifeSystem {
       s.g.rotation.x = Math.sin(elapsed * 0.28 + s.phase) * 0.006;
     }
 
-    // 衝浪者沿浪面滑行＋起伏：更新人物部位與板矩陣
+    // 衝浪者沿浪面滑行：身體側向岸邊、前後腳沿板長分開、雙膝彎曲、
+    // 軀幹扭向行進方向、雙臂一前一後平衡；板邊泡沫、浪面與 V 形
+    // 尾跡一起動，才讀得出真的站在浪上衝，而不是直立站在水面。
     const [head, hair, torso, hips, armL, armR, legL, legR, hat] = this.batches;
     this.surfers.forEach((s, i) => {
       if (s.axis === 'x') {
@@ -851,27 +915,98 @@ export class CoastalLifeSystem {
         if (s.z > s.range[1]) s.dir = -1;
         if (s.z < s.range[0]) s.dir = 1;
       }
-      const bob = s.baseY + 0.02 + Math.sin(elapsed * 1.7 + s.phase) * 0.09;
-      const yaw = s.axis === 'x'
+      const wavePhase = elapsed * 2.15 + s.phase;
+      const bob = s.baseY + 0.03 + Math.sin(wavePhase) * 0.075;
+      const boardYaw = s.axis === 'x'
         ? (s.dir > 0 ? Math.PI / 2 : -Math.PI / 2)
         : (s.dir > 0 ? 0 : Math.PI);
+      // 身體永遠側向岸邊（黃金海岸朝 -Z、公路東岸朝 -X），
+      // 不再面朝行進方向像在板上走路。
+      const bodyYaw = s.axis === 'x' ? Math.PI : -Math.PI / 2;
+      // 人物局部 +X 沿板長；frontSign 指出哪一側是行進方向的前腳。
+      const frontSign = s.axis === 'x' ? -s.dir : s.dir;
+      const shoreSide = s.axis === 'x' ? s.dir : -s.dir; // 板座標中岸邊那一側
       const idx = this.surferPartStart + i;
-      const lean = Math.sin(elapsed * 1.3 + s.phase) * 0.14;
-      const put = (batch: PartBatch, lx: number, ly: number, lz: number,
-        rx: number, rz: number, r: number, len: number) => {
-        batch.set(idx, partMatrix(s.x, bob, s.z, yaw, lx, ly, lz, rx, 0, rz, r * 2, len / 2, r * 2));
+      const balance = Math.sin(elapsed * 1.85 + s.phase);
+      const crouch = 0.035 + Math.sin(wavePhase + 0.7) * 0.035;
+      const swayZ = balance * 0.045;
+      const mx = (x: number): number => x * frontSign;
+      const pt = (x: number, y: number, z: number): Vec3Tuple => [mx(x), y, z + swayZ];
+      // 前後腳平貼板面、腳尖朝岸；膝蓋向前彎，髖部壓低。
+      const frontAnkle = pt(0.38, 0.13, 0.0);
+      const backAnkle = pt(-0.38, 0.13, -0.02);
+      const frontKnee = pt(0.43, 0.5 - crouch * 0.4, 0.24);
+      const backKnee = pt(-0.4, 0.48 - crouch * 0.4, 0.2);
+      const frontHip = pt(0.15, 0.82 - crouch, -0.03);
+      const backHip = pt(-0.15, 0.8 - crouch, -0.05);
+      legL.set(idx, limbMatrix(s.x, bob, s.z, bodyYaw, frontHip, frontKnee, 0.082));
+      legR.set(idx, limbMatrix(s.x, bob, s.z, bodyYaw, backHip, backKnee, 0.082));
+      this.surferShinL.set(i, limbMatrix(s.x, bob, s.z, bodyYaw, frontKnee, frontAnkle, 0.064));
+      this.surferShinR.set(i, limbMatrix(s.x, bob, s.z, bodyYaw, backKnee, backAnkle, 0.064));
+      this.surferFeet.set(i * 2, partMatrix(s.x, bob, s.z, bodyYaw,
+        frontAnkle[0], 0.1, frontAnkle[2] + 0.08, 0, 0, 0, 0.13, 0.055, 0.3));
+      this.surferFeet.set(i * 2 + 1, partMatrix(s.x, bob, s.z, bodyYaw,
+        backAnkle[0], 0.1, backAnkle[2] + 0.08, 0, 0, 0, 0.13, 0.055, 0.3));
+      hips.set(idx, partMatrix(s.x, bob, s.z, bodyYaw,
+        0, 0.83 - crouch, -0.04 + swayZ, 0.16, 0, Math.PI / 2, 0.29, 0.19, 0.29));
+      // 軀幹前傾並扭向行進方向；頭看前方浪線，不低頭看板。
+      const pelvis = pt(0, 0.86 - crouch, -0.02);
+      const chest = pt(0.1, 1.3 - crouch, 0.16);
+      torso.set(idx, limbMatrix(s.x, bob, s.z, bodyYaw, pelvis, chest, 0.165));
+      head.set(idx, partMatrix(s.x, bob, s.z, bodyYaw,
+        mx(0.14), 1.58 - crouch, 0.2 + swayZ, 0.08, mx(-0.32), balance * 0.05,
+        0.24, 0.28, 0.25));
+      hair.set(idx, partMatrix(s.x, bob, s.z, bodyYaw,
+        mx(0.13), 1.66 - crouch, 0.15 + swayZ, 0.32, mx(-0.32), balance * 0.05,
+        0.27, 0.2, 0.28));
+      hat.set(idx, partMatrix(s.x, bob - 5, s.z, bodyYaw, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001));
+      // 前臂伸向行進方向壓低、後臂向後上方平衡，肘部都彎曲，
+      // 隨浪上下微調，不再是兩根水平直棍。
+      const leadShoulder = pt(0.24, 1.32 - crouch, 0.18);
+      const leadElbow = pt(0.58, 1.2 - crouch + balance * 0.05, 0.34);
+      const leadHand = pt(0.86, 1.04 - crouch + balance * 0.09, 0.24);
+      const trailShoulder = pt(-0.18, 1.3 - crouch, 0.08);
+      const trailElbow = pt(-0.56, 1.4 - crouch - balance * 0.05, -0.1);
+      const trailHand = pt(-0.84, 1.3 - crouch - balance * 0.09, -0.02);
+      armL.set(idx, limbMatrix(s.x, bob, s.z, bodyYaw, leadShoulder, leadElbow, 0.058));
+      armR.set(idx, limbMatrix(s.x, bob, s.z, bodyYaw, trailShoulder, trailElbow, 0.058));
+      this.surferForearmL.set(i, limbMatrix(s.x, bob, s.z, bodyYaw, leadElbow, leadHand, 0.048));
+      this.surferForearmR.set(i, limbMatrix(s.x, bob, s.z, bodyYaw, trailElbow, trailHand, 0.048));
+      this.surferHands.set(i * 2, partMatrix(s.x, bob, s.z, bodyYaw,
+        leadHand[0], leadHand[1], leadHand[2], 0, 0, 0, 0.11, 0.09, 0.13));
+      this.surferHands.set(i * 2 + 1, partMatrix(s.x, bob, s.z, bodyYaw,
+        trailHand[0], trailHand[1], trailHand[2], 0, 0, 0, 0.11, 0.09, 0.13));
+      // 板身沿行進方向傾斜切浪，中央白條讓板長與方向一眼可讀。
+      const boardPitch = Math.sin(wavePhase) * 0.075;
+      const boardRoll = shoreSide * (0.13 + balance * 0.045);
+      this.boardBatch.set(i * 2, partMatrix(s.x, bob + 0.015, s.z, boardYaw,
+        0, 0, 0, boardPitch, 0, boardRoll, 0.68, 0.13, 2.68));
+      this.boardBatch.set(i * 2 + 1, partMatrix(s.x, bob + 0.085, s.z, boardYaw,
+        0, 0, 0, boardPitch, 0, boardRoll, 0.18, 0.045, 2.36));
+      // 海側半透明浪面托住板身；浪唇泡沫沿板長捲起。
+      this.surferWave.set(i, partMatrix(s.x, bob - 0.02, s.z, boardYaw,
+        -shoreSide * 0.95, 0.1, -0.25, 0, 0, shoreSide * 0.46,
+        0.52, 0.42, 3.7));
+      const foam = (slot: number, lx: number, ly: number, lz: number,
+        sx: number, sy: number, sz: number, rz = 0): void => {
+        this.surferFoam.set(i * 10 + slot, partMatrix(
+          s.x, bob - 0.055, s.z, boardYaw, lx, ly, lz, 0, 0, rz, sx, sy, sz,
+        ));
       };
-      put(legL, -0.13, 0.4, 0.16, 0.42, 0.1, 0.075, 0.74);
-      put(legR, 0.13, 0.4, -0.16, -0.42, -0.1, 0.075, 0.74);
-      put(hips, 0, 0.82, 0, lean, Math.PI / 2, 0.14, 0.34);
-      put(torso, 0, 1.14, 0, lean + 0.18, 0, 0.155, 0.55);
-      put(armL, -0.42, 1.18, 0, 0.2, 1.15, 0.055, 0.58); // 張臂平衡
-      put(armR, 0.42, 1.18, 0, -0.2, -1.15, 0.055, 0.58);
-      head.set(idx, partMatrix(s.x, bob, s.z, yaw, 0, 1.54, 0.03, lean, 0, 0, 0.24, 0.28, 0.25));
-      hair.set(idx, partMatrix(s.x, bob, s.z, yaw, 0, 1.62, 0, lean + 0.25, 0, 0, 0.26, 0.2, 0.27));
-      hat.set(idx, partMatrix(s.x, bob - 5, s.z, yaw, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001));
-      this.boardBatch.set(i, partMatrix(s.x, bob - 0.06, s.z, yaw, 0, 0, 0,
-        Math.sin(elapsed * 1.7 + s.phase) * 0.07, 0, lean * 0.6, 0.55, 0.09, 2.3));
+      // 浪唇＋板邊切水泡沫
+      foam(0, -shoreSide * 0.36, 0.34 + Math.sin(wavePhase + 1.2) * 0.035, -0.2, 0.18, 0.11, 3.05);
+      foam(1, shoreSide * 0.34, 0.025, 0.42, 0.15, 0.045, 1.05);
+      foam(2, -shoreSide * 0.34, 0.035, -0.55, 0.16, 0.05, 1.15);
+      // V 形尾跡向板尾後方擴散，長度隨速度感拉開。
+      foam(3, 0.24, 0.005, -1.55, 0.24, 0.035, 1.15, 0.24);
+      foam(4, -0.24, 0.005, -1.55, 0.24, 0.035, 1.15, -0.24);
+      foam(5, 0.46, 0.0, -2.55, 0.3, 0.03, 1.3, 0.3);
+      foam(6, -0.46, 0.0, -2.55, 0.3, 0.03, 1.3, -0.3);
+      foam(7, 0, 0.008, -2.05, 0.36, 0.035, 1.55);
+      // 板尾濺起的水花，兩側交替跳動。
+      const spray = 0.16 + Math.max(0, Math.sin(wavePhase * 1.7)) * 0.14;
+      foam(8, 0.3, spray, -1.18, 0.2, 0.2, 0.2);
+      foam(9, -0.3, 0.3 - spray * 0.55, -1.28, 0.16, 0.16, 0.16);
     });
     // 行人散步：沿沙灘／路邊來回，腿臂擺動
     this.walkers.forEach((w, i) => {
@@ -899,6 +1034,8 @@ export class CoastalLifeSystem {
       else hat.set(idx, partMatrix(w.x, bobY - 5, w.z, yaw, 0, 0, 0, 0, 0, 0, 0.001, 0.001, 0.001));
     });
     this.updateTraffic(dt, context);
-    for (const b of [head, hair, torso, hips, armL, armR, legL, legR, hat, this.boardBatch]) b.flush();
+    for (const b of [head, hair, torso, hips, armL, armR, legL, legR, hat, this.boardBatch,
+      this.surferForearmL, this.surferForearmR, this.surferShinL, this.surferShinR,
+      this.surferFeet, this.surferHands, this.surferFoam, this.surferWave]) b.flush();
   }
 }
