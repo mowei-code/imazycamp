@@ -33,6 +33,7 @@ import { sleepFadeToBlack } from './tent';
 import { Phase2Scenery, DeparturePackUI, VIEWPOINT_PARK, VIEWPOINT_SIGN } from './phase2';
 import { PaidParkingSystem, PAID_PARKING_LOTS, paidLotById, inPaidLot, paidLotAttractionDist, type PaidParkingLot, type PaidParkingStall } from './parkingLots';
 import { JourneySystem, JOURNEY_ITEMS, JOURNEY_DESTINATIONS, HIGHWAY_STORES, GARAGE_VAN, HIGHWAY_X, HIGHWAY_END_Z, SOFA_POS, JOURNEY_INDOOR_ZONES, destinationDef, journeyItemDef, highwayLaneX, homeDrivewayCurve, chooseStoreStall, STORE_STALL_Z, HOME_PARK_STALL_X, HOME_PARK_STALL_Z, HOME_PARK_GATE, STORE_STALL_CENTER_U, STORE_STALL_OCCUPIED, CAFE_STOOL_U, type HighwayStoreDef } from './journey';
+import { COPYRIGHT_NOTICE, GAME_VERSION } from './version';
 
 /**
  * 把互動提示裡的鍵盤按鍵寫法換成觸控版說法（只去按鍵，不改動作本身）。
@@ -52,6 +53,13 @@ function toTouchLabel(label: string): string {
 }
 
 async function bootstrap(): Promise<void> {
+  // 版權宣告（Mo 2026-12-23）：首頁「開始旅程」下方白色小字。
+  // 文字唯一來源 src/version.ts，每次更新版本遞增 GAME_VERSION，
+  // 這裡覆寫 index.html 的靜態備援字串，兩邊不會出現不同版本。
+  const copyrightEl = document.getElementById('title-copyright');
+  if (copyrightEl) copyrightEl.textContent = COPYRIGHT_NOTICE;
+  document.documentElement.dataset.gameVersion = GAME_VERSION;
+
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
   const coarsePointerEarly = window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
@@ -1697,7 +1705,16 @@ async function bootstrap(): Promise<void> {
     }
     // 車庫外車道（出門後、還沒上公路）：弧線轉到閘門軸線再西行，
     // 不組回頭的公路車道點把車送回車庫／標示牌。
-    if (pose.x >= 198 && pose.z >= -23 && pose.z <= -8) {
+    if (pose.x >= 198 && pose.x <= 216 && pose.z >= -23 && pose.z <= 2) {
+      if (pose.z > -8 && fwdZ < -0.3) {
+        // 車庫內／門口朝北出庫選格：直行出庫後大弧左轉對正
+        // 閘門軸線西行，不在閘門口急轉掃到圍籬／機箱。
+        return [
+          { x: pose.x, z: -10.5, maxSpeed: 1.15 },
+          ...bezierTurnPts({ x: pose.x, z: -10.5 }, { x: pose.x, z: -19.4 }, { x: 199, z: -19.4 }, { maxSpeed: 1.0 }),
+          { x: 197.5, z: -19.4, maxSpeed: 1.1 },
+        ];
+      }
       if (fwdZ > 0.3 && pose.z > -19.4) {
         // 朝南回車庫方向：直線倒車退到閘門軸線停穩，再西行進場。
         return [
@@ -1806,17 +1823,29 @@ async function bootstrap(): Promise<void> {
       { x: laneX, z: gateZ + travelDirZ * (r + 11), maxSpeed: 2.6 },
     ];
   };
-  /** 倒車入車庫（2026-12-19 Mo：車庫都是倒車入庫，不要繞圈子）：
-   *  沿車道西行到車庫門北側、弧線轉正朝北停穩，再直線倒車入庫，
-   *  車頭朝北與出庫方向一致。起點須已在車道東段（x≈211,z≈-15）。 */
-  const garageReversePts = (): RoutePoint[] => [
-    { x: 211, z: -15, maxSpeed: 1.2 },
-    { x: 209, z: -15, maxSpeed: 1.0 },
-    ...bezierTurnPts({ x: 209, z: -15 }, { x: 206, z: -15 }, { x: 206, z: -18 }, { maxSpeed: 0.8 }),
-    { x: 206, z: -18, halt: true, maxSpeed: 0.8 },
-    { x: 206, z: -12, reverse: true, maxSpeed: 0.75 },
-    { x: 206, z: -6, reverse: true, maxSpeed: 0.75 },
-    { x: GARAGE_VAN.x, z: GARAGE_VAN.z, reverse: true, maxSpeed: 0.65 },
+  /** 直接前進進車庫（2026-12-23 Mo 更正：自駕回家不用倒車入庫，
+   *  那是外面停車格才倒車，回家直接開進去就好）：沿車道西行到
+   *  車庫門北側拉直，左轉南下對正車庫門，前進直線進庫停好。
+   *  起點須已西行對正（東側來車走 garageEastStagingPts 拉直），
+   *  斜著進段會斜衝車庫東牆。進庫後 arriveHome 會把車重置為
+   *  車庫出發姿勢，下次出發方向不受影響。 */
+  // 對正段放寬＋停穩點（2026-12-23 Mo v.001 撞牆）：舊 S 彎
+  // 半徑小、純追蹤過衝約 2m，車貼車庫南牆／販賣機、切過家前
+  // 場東圍籬。改西行段 z=-14.8、轉北弧半徑 3m，轉彎前在
+  // (209,-14.8) 停穩再轉，末段對正捲門中心 x=206 直線進庫。
+  const garageForwardPts = (): RoutePoint[] => [
+    { x: 210, z: -15.0, maxSpeed: 0.85 },
+    { x: 209, z: -14.8, halt: true, maxSpeed: 0.7 },
+    ...bezierTurnPts({ x: 209, z: -14.8 }, { x: 206, z: -14.8 }, { x: 206, z: -11.8 }, { maxSpeed: 0.65 }),
+    { x: 206, z: -9, maxSpeed: 0.7 },
+    { x: 206, z: -4, maxSpeed: 0.7 },
+    { x: GARAGE_VAN.x, z: GARAGE_VAN.z, maxSpeed: 0.6, precise: true },
+  ];
+  // 東側／家前場出場來車對正：穿閘門東行到 x=214，大弧左轉
+  // 北上再西行拉直，不斜切圍籬／車庫牆。
+  const garageEastStagingPts = (): RoutePoint[] => [
+    { x: 214, z: -19.4, maxSpeed: 1.1 },
+    ...bezierTurnPts({ x: 214, z: -19.4 }, { x: 214, z: -15.0 }, { x: 210, z: -15.0 }, { maxSpeed: 0.8 }),
   ];
 
   const autopilotContext = (): AutopilotOverlayState['context'] => {
@@ -1933,6 +1962,9 @@ async function bootstrap(): Promise<void> {
       // 起點段
       const parkedStore = journey.storeParkingAt(van.x, van.z);
       const homeStallIdx = !startAtConnector ? homeStallIndexAt() : -1;
+      // 家前場通道內（不在格內）自駕回家／出發：先對正閘門出場，
+      // 不能直接朝公路車道斜切圍籬（2026-12-23 Mo 回家卡牆）。
+      const homeAisleNow = !startAtConnector && homeStallIdx < 0 && inHomeParking(van.x, van.z);
       const paidLotNow = !startAtConnector ? currentPaidLot() : null;
       if (paidLotNow && (paidLotNow.id === 'familymart' || paidLotNow.id === 'seven')) {
         // 停在收費充電停車場：倒車出格 → 閘門前繳費 → 出場併回車道。
@@ -1990,6 +2022,21 @@ async function bootstrap(): Promise<void> {
           for (const pt of sideTurnIntoLanePts(points[points.length - 1].x, -19.4, dirZ)) pushPt(pt.x, pt.z, pt);
           pushPt(laneX, -84);
         }
+      } else if (homeAisleNow) {
+        points.push({ x: van.x, z: van.z });
+        const exit = homeAisleExitPts();
+        let payPointIndex = -1;
+        exit.pts.forEach((pt, i) => {
+          const idx = pushPt(pt.x, pt.z, pt);
+          if (i === exit.payIdx) payPointIndex = idx;
+        });
+        if (homeParkFeeDue()) {
+          stops.push({ pointIndex: payPointIndex, id: 'home-gate-pay', name: '停車場閘門繳費', inStall: false });
+        }
+        if (outbound) {
+          for (const pt of sideTurnIntoLanePts(points[points.length - 1].x, -19.4, dirZ)) pushPt(pt.x, pt.z, pt);
+          pushPt(laneX, -84);
+        }
       } else if (outbound && van.z > -72) {
         // 車庫／家門口車道：沿彎曲車道東行一小段、左轉北上併入右側車道
         const curve = homeDrivewayCurve(5);
@@ -2002,6 +2049,11 @@ async function bootstrap(): Promise<void> {
         points.push({ x: van.x, z: van.z });
         for (let i = nearestI; i < curve.length; i++) pushPt(curve[i].x, curve[i].z, { maxSpeed: i > curve.length - 4 ? 6 : 3.8 });
         pushPt(laneX, -84);
+      } else if (!outbound && van.z > -58 && van.x > 190) {
+        // 已過回家轉彎口（近家／車道／車庫前）才啟動自駕回家：
+        // 不再組回頭的 -78 車道點讓車在車庫前橫衝直撞，終點段
+        // 直接低速對正車庫門前進進庫（2026-12-23 Mo）。
+        points.push({ x: van.x, z: van.z });
       } else {
         // 公路上：先併入靠右車道
         points.push({ x: van.x, z: van.z });
@@ -2053,15 +2105,23 @@ async function bootstrap(): Promise<void> {
         // 公路南端收窄、減速，接到聯絡小路去程車道（不再轉場）
         pushPt(laneX, -1448, { maxSpeed: 12 });
         pushPt(207.65, -1462, { maxSpeed: 10 });
-      } else if (homeStallIdx >= 0) {
-        // 從家前停車場回家：出場東行到車道，再西行對正車庫門倒車入庫。
+      } else if (homeStallIdx >= 0 || homeAisleNow) {
+        // 從家前停車場回家：出場東行到車道，再西行對正車庫門直接前進進庫。
         pushPt(208, -19.4, { maxSpeed: 1.4 });
-        pushPt(212, -17.5, { maxSpeed: 1.4 });
-        for (const pt of garageReversePts()) pushPt(pt.x, pt.z, pt);
+        for (const pt of garageEastStagingPts()) pushPt(pt.x, pt.z, pt);
+        for (const pt of garageForwardPts()) pushPt(pt.x, pt.z, pt);
+      } else if (points[points.length - 1].z > -58 && van.x > 190 && !startAtConnector) {
+        // 近家啟動：低速經車道東側對正點進前進入庫段，不回頭、
+        // 不斜切家前場圍籬／車庫牆。
+        if (van.x < 212 || van.z < -22) pushPt(214, -24, { maxSpeed: 1.2 });
+        pushPt(214, -19.4, { maxSpeed: 1.2 });
+        for (const pt of garageEastStagingPts()) pushPt(pt.x, pt.z, pt);
+        for (const pt of garageForwardPts()) pushPt(pt.x, pt.z, pt);
       } else {
         // 回家：靠右車道南下到車道口旁邊才左轉進彎曲車道，
-        // 沿車道西行對正車庫門後停穩、直線倒車入庫，不繞圈子。
-        pushPt(laneX, -78, { maxSpeed: 6 });
+        // 沿車道西行對正車庫門，左轉南下直接前進進庫，不倒車、不繞圈子。
+        // 已在 -78 以南才組 -78 點，近了只組前方 -62，不回頭。
+        if (points[points.length - 1].z < -84) pushPt(laneX, -78, { maxSpeed: 6 });
         pushPt(laneX, -62, { maxSpeed: 2.6 });
         for (const pt of bezierTurnPts(
           { x: laneX, z: -62 }, { x: laneX, z: -55 }, { x: 210.65, z: -55 },
@@ -2070,7 +2130,7 @@ async function bootstrap(): Promise<void> {
         for (const pt of curve) {
           if (pt.z <= -16.5 && pt.z > -55) pushPt(pt.x, pt.z, { maxSpeed: 2.4 });
         }
-        for (const pt of garageReversePts()) pushPt(pt.x, pt.z, pt);
+        for (const pt of garageForwardPts()) pushPt(pt.x, pt.z, pt);
       }
       return { points, stops, destName: autopilotDestName(), cruiseSpeed: speeds.highway };
     };
@@ -2467,6 +2527,9 @@ async function bootstrap(): Promise<void> {
     }
     const route = buildAutopilotRoute();
     if (!route) return;
+    // 自駕回家提早開捲門（不依 stage=returning，公路／停車場
+    // 啟動回家也要開門，不能頂著關閉捲門進車庫）。
+    if (autopilot.dest === 'home') journey.doorOpening = true;
     autopilot.route = route;
     autopilot.arcs = routeArcLengths(route.points);
     autopilot.nextStopIdx = 0;
@@ -2575,6 +2638,8 @@ async function bootstrap(): Promise<void> {
     }
     if (van.brakeTestOn) toggleBrakeTest();
     // 進度推進到停靠點之後：出格段是前進段，不能被誤判回倒車段。
+    // 但車還沒真的到停靠點附近（例如繳費點提早暫停）絕不跳進度，
+    // 否則會跳過迴轉／對正閘門路段斜切圍籬（2026-12-23 Mo v.001）。
     if (autopilot.route) {
       const pts = autopilot.route.points;
       let arc = 0;
@@ -2582,7 +2647,8 @@ async function bootstrap(): Promise<void> {
         arc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
         const stop = autopilot.route.stops.find((st) => st.pointIndex === i);
         if (stop && arc > autopilot.progressArc - 2) {
-          autopilot.progressArc = Math.max(autopilot.progressArc, arc + 0.15);
+          const nearStop = Math.hypot(van.x - pts[i].x, van.z - pts[i].z) < 3.0;
+          if (nearStop) autopilot.progressArc = Math.max(autopilot.progressArc, arc + 0.15);
           break;
         }
       }
@@ -2794,13 +2860,16 @@ async function bootstrap(): Promise<void> {
   let prevHomeVanZ = van.z;
   const checkHomeParking = (): void => {
     const inside = inHomeParking(van.x, van.z);
-    // 未繳費硬闖家前閘口：擋回場內（同四座收費場，閘桿不抬不能穿）
-    if (homeParkFeeDue() && state.mode === 'driving' &&
-        prevHomeVanX <= 202.4 && van.x > 202.4 && Math.abs(van.z + 19.4) < 3 &&
-        inHomeParking(prevHomeVanX, prevHomeVanZ)) {
+    // 未繳費硬闖出場：擋回場內（同四座收費場，閘桿不抬不能穿）。
+    // 不只閘口 ±3m：從圍籬／牆邊任何一側切出場外一樣擋回，
+    // 必須付費感應從閘門出（2026-12-23 Mo v.001 撞牆）。
+    // 步距 >2m 是傳送／測試跳位，不擋。
+    if (homeParkFeeDue() && state.mode === 'driving' && !inside &&
+        inHomeParking(prevHomeVanX, prevHomeVanZ) &&
+        Math.hypot(van.x - prevHomeVanX, van.z - prevHomeVanZ) < 2) {
       van.x = prevHomeVanX; van.z = prevHomeVanZ; van.speed = 0;
       van.root.position.set(van.x, van.y, van.z);
-      hud.showToast(`🎫 尚未繳停車費 NT$${HOME_PARK_FEE} — 繳費後閘門才開啟`, 3400);
+      hud.showToast(`🎫 尚未繳停車費 NT$${HOME_PARK_FEE} — 繳費後從閘門出場`, 3400);
     }
     if (inside && !homeParkSession && state.mode === 'driving') {
       homeParkSession = { enteredAt: elapsed, paid: false };
@@ -3338,20 +3407,17 @@ async function bootstrap(): Promise<void> {
         ses.noticeAt = elapsed;
         hud.showToast(`🎫 出場請先繳費 NT$${paidTotal(lot)} — 點「繳停車費」或到繳費機付款`, 3800);
       }
-      // 未繳費硬闖閘口：擋回場內（閘桿不抬，車不能穿過去）
-      if (ses && ses.chargeable && !ses.paid && state.mode === 'driving') {
-        const crossed = lot.gate.side === 'east'
-          ? prevVanX <= lot.gate.x && van.x > lot.gate.x && Math.abs(van.z - lot.gate.z) < 3
-          : lot.gate.side === 'west'
-            ? prevVanX >= lot.gate.x && van.x < lot.gate.x && Math.abs(van.z - lot.gate.z) < 3
-            : lot.gate.side === 'north'
-              ? prevVanZ >= lot.gate.z && van.z < lot.gate.z && Math.abs(van.x - lot.gate.x) < 3
-              : prevVanZ >= lot.gate.z && van.z < lot.gate.z && Math.abs(van.x - lot.gate.x) < 3;
-        if (crossed && inPaidLot(lot, prevVanX, prevVanZ, van.y)) {
-          van.x = prevVanX; van.z = prevVanZ; van.speed = 0;
-          van.root.position.set(van.x, van.y, van.z);
-          hud.showToast(`🎫 尚未繳費 NT$${paidTotal(lot)} — 繳費後閘門才開啟`, 3400);
-        }
+      // 未繳費硬闖出場：擋回場內（閘桿不抬，車不能穿過去）。
+      // 不只閘口 ±3m：從圍籬任何一側切出場外一樣擋回，必須
+      // 付費感應從閘門出（2026-12-23 Mo 全五座規矩）。
+      // 步距 >2m 是傳送／測試跳位，不擋；只穿通道未停格
+      // （chargeable=false）照舊不收費放行。
+      if (ses && ses.chargeable && !ses.paid && state.mode === 'driving' &&
+          !inside && inPaidLot(lot, prevVanX, prevVanZ, van.y) &&
+          Math.hypot(van.x - prevVanX, van.z - prevVanZ) < 2) {
+        van.x = prevVanX; van.z = prevVanZ; van.speed = 0;
+        van.root.position.set(van.x, van.y, van.z);
+        hud.showToast(`🎫 尚未繳費 NT$${paidTotal(lot)} — 繳費後從閘門出場`, 3400);
       }
       // 充電進行：電池上升、度數累計、電纜連車；開動自動拔槍保護
       if (ses?.chargingStallId) {
@@ -3379,6 +3445,72 @@ async function bootstrap(): Promise<void> {
     paidParking.update(dt, van.x, van.z);
     prevVanX = van.x;
     prevVanZ = van.z;
+  };
+  // 跨區自動停車正式路段（2026-12-23 Mo 全五座規矩）：公路↔
+  // 海岸路走聯絡小路，海岸路↔山頂走環山公路，絕不組直線跳點
+  // 斜切田野／圍牆（舊版車庫選黃金海岸格在公路旁撞牆卡死）。
+  const coastalLanePtLocal = (x: number, eastbound: boolean): RoutePoint => {
+    const dz = (getRoadCenterZ(x + 1) - getRoadCenterZ(x - 1)) / 2;
+    const dirx = eastbound ? 1 : -1;
+    const dirz = eastbound ? dz : -dz;
+    const dl = Math.hypot(dirx, dirz) || 1;
+    return { x: x + (-dirz / dl) * 1.65, z: getRoadCenterZ(x) + (dirx / dl) * 1.65, maxSpeed: 3.8 };
+  };
+  const coastalLanePtsLocal = (eastbound: boolean, fromX: number, toX: number): RoutePoint[] => {
+    const pts: RoutePoint[] = [];
+    const step = eastbound ? 9 : -9;
+    for (let x = fromX; eastbound ? x < toX : x > toX; x += step) pts.push(coastalLanePtLocal(x, eastbound));
+    pts.push(coastalLanePtLocal(toX, eastbound));
+    return pts;
+  };
+  const connectorPtsLocal = (outbound: boolean): RoutePoint[] => {
+    const arcs: number[] = [];
+    for (let a = 48; a < CONNECTOR_LENGTH;) {
+      arcs.push(a);
+      a += a < 195 || a > CONNECTOR_LENGTH - 175 ? 6 : 18;
+    }
+    arcs.push(CONNECTOR_LENGTH);
+    const ordered = outbound ? arcs : [...arcs].reverse();
+    return ordered.map((a) => {
+      const pt = getConnectorLanePoint(a, outbound);
+      const cap = connectorSpeedCapAtArc(a);
+      return { ...pt, maxSpeed: Math.min(cap, 10) };
+    });
+  };
+  const highwayToCoastalPts = (): RoutePoint[] => {
+    // 公路南下到南端（聯絡小路起點 z≈-1426）再轉入小路北上走廊
+    const pts: RoutePoint[] = [];
+    for (let z = -200; z > -1400; z -= 120) pts.push({ x: highwayLaneX(true), z, maxSpeed: 10 });
+    pts.push({ x: highwayLaneX(true), z: -1426, maxSpeed: 6 });
+    pts.push(...connectorPtsLocal(true));
+    pts.push(...coastalLanePtsLocal(false, 84, 48));
+    return pts;
+  };
+  const coastalToHighwayPts = (fromX: number): RoutePoint[] => {
+    const pts: RoutePoint[] = [
+      ...coastalLanePtsLocal(true, fromX, 84),
+      ...connectorPtsLocal(false),
+    ];
+    // 小路南端接回公路北上車道，一路北上到家／商店路段
+    for (let z = -1400; z < -200; z += 120) pts.push({ x: highwayLaneX(false), z, maxSpeed: 10 });
+    pts.push({ x: highwayLaneX(false), z: -120, maxSpeed: 6 });
+    return pts;
+  };
+  const mountainUpPtsLocal = (): RoutePoint[] => {
+    const pts: RoutePoint[] = [{ x: MOUNTAIN_ROAD_POINTS[0][0], z: MOUNTAIN_ROAD_POINTS[0][1], maxSpeed: 2.4 }];
+    for (let arc = 6; arc < MOUNTAIN_ROAD_LENGTH - 4; arc += 3) {
+      pts.push({ ...getMountainLanePoint(arc, true), maxSpeed: 3.8 });
+    }
+    pts.push({ x: -42, z: -80.5, maxSpeed: 1.6 });
+    return pts;
+  };
+  const mountainDownPtsLocal = (): RoutePoint[] => {
+    const pts: RoutePoint[] = [];
+    for (let arc = MOUNTAIN_ROAD_LENGTH - 6; arc > 4; arc -= 3) {
+      pts.push({ ...getMountainLanePoint(arc, false), maxSpeed: 3.8 });
+    }
+    pts.push({ x: MOUNTAIN_ROAD_POINTS[0][0], z: MOUNTAIN_ROAD_POINTS[0][1], maxSpeed: 2.4 });
+    return pts;
   };
   const startAutoPark = (stall: AutoParkStall): boolean => {
     if (state.mode !== 'driving' || autopilot.status !== 'off') return false;
@@ -3412,9 +3544,28 @@ async function bootstrap(): Promise<void> {
         const turnPts = sideTurnIntoLanePts(points[points.length - 1].x, paidNow.gate.z, travelDirZ);
         for (const pt of turnPts) points.push(pt);
         pose = { x: highwayLaneX(travelDirZ < 0), z: turnPts[turnPts.length - 1].z, yaw: travelDirZ < 0 ? 0 : Math.PI };
+      } else if (paidNow.id === 'beach' && stall.paidLot?.id === 'summit') {
+        // 黃金海岸場 → 山頂場：出場後西行海岸路、環山公路上山。
+        points.push(...coastalLanePtsLocal(false, 44, -48));
+        points.push(...mountainUpPtsLocal());
+        pose = { x: -42, z: -80.5, yaw: Math.PI };
+      } else if (paidNow.id === 'summit' && stall.paidLot?.id === 'beach') {
+        // 山頂場 → 黃金海岸場：下山、東行海岸路到前庭西行車道。
+        points.push(...mountainDownPtsLocal());
+        points.push(...coastalLanePtsLocal(true, -48, 44));
+        pose = { x: 44, z: 4.4, yaw: Math.PI / 2 };
+      } else if (paidNow.id === 'beach' && (stall.paidLot?.id === 'familymart' || stall.paidLot?.id === 'seven' || stall.store || stall.id.startsWith('home-'))) {
+        // 黃金海岸場 → 公路側：東行海岸路、聯絡小路回公路北上車道。
+        points.push(...coastalToHighwayPts(39));
+        pose = { x: highwayLaneX(false), z: -84, yaw: Math.PI };
+      } else if (paidNow.id === 'summit' && (stall.paidLot?.id === 'familymart' || stall.paidLot?.id === 'seven' || stall.store || stall.id.startsWith('home-'))) {
+        // 山頂場 → 公路側：下山、東行海岸路、聯絡小路回公路。
+        points.push(...mountainDownPtsLocal());
+        points.push(...coastalToHighwayPts(-48));
+        pose = { x: highwayLaneX(false), z: -84, yaw: Math.PI };
       } else {
         const end = points[points.length - 1];
-        pose = { x: end.x, z: end.z, yaw: paidNow.id === 'beach' ? Math.PI : Math.PI };
+        pose = { x: end.x, z: end.z, yaw: Math.PI };
       }
     } else if (storeZoneNow && stall.store?.id === storeZoneNow.id) {
       // 同店店前格互換：沿店前走道直行到目標格定位點再倒車入格。
@@ -3542,24 +3693,31 @@ async function bootstrap(): Promise<void> {
       // 通道內先到格子側邊的弧線起點，再四分之一圓弧轉正朝西入格
       // （格內互轉已由 homeStallToStallPts 完整給出，不再加這段）
       if (curStallIdx < 0) {
-      const dir = stall.z >= -19.4 ? 1 : -1;
-      const arcR = 6;
-      const arcCx = 190.5;
-      const arcCz = stall.z - dir * arcR;
-      points.push({ x: arcCx + arcR, z: arcCz, maxSpeed: 1.4 });
-      for (let i = 1; i <= 10; i++) {
-        const t = (i / 10) * Math.PI / 2;
-        points.push({
-          x: arcCx + arcR * Math.cos(t),
-          z: arcCz + dir * arcR * Math.sin(t),
-          maxSpeed: 1.0,
-        });
+      // 通道直行對正目標格再西行入格（2026-12-23 Mo 跑隔壁格）：
+      // 舊 6m 大弧從閘門軸線斜切，弧線掃過鄰格、停妥偏一格。
+      // 新版沿東側通道 x=196.5 直行到格口前 4m，4m 弧轉正朝西，
+      // 再直線拉正停在目標格中心，不跨鄰格。
+      const dir = Math.sign(stall.z + 19.4);
+      {
+        points.push({ x: 196.5, z: -19.4, maxSpeed: 1.1 });
+        if (dir === 0) {
+          points.push({ x: 192.5, z: stall.z, maxSpeed: 0.9 });
+        } else {
+          points.push({ x: 196.5, z: stall.z - dir * 4, maxSpeed: 1.0 });
+          for (let i = 1; i <= 8; i++) {
+            const t = (i / 8) * Math.PI / 2;
+            points.push({
+              x: 192.5 + 4 * Math.cos(t),
+              z: stall.z - dir * 4 + dir * 4 * Math.sin(t),
+              maxSpeed: 0.85,
+            });
+          }
+        }
       }
-      points.push({ x: 188.5, z: stall.z, maxSpeed: 0.9 });
-      // 停靠點略深於格中心＋越過點：直線段把車身拉正再停（停正門檻已收緊）
-      points.push({ x: stall.x - 0.3, z: stall.z, maxSpeed: 0.7 });
+      points.push({ x: 188.5, z: stall.z, maxSpeed: 0.8 });
+      points.push({ x: stall.x - 0.3, z: stall.z, maxSpeed: 0.65 });
       stopPointIndex = points.length - 1;
-      points.push({ x: stall.x - 1.6, z: stall.z, maxSpeed: 0.55 });
+      points.push({ x: stall.x - 1.6, z: stall.z, maxSpeed: 0.5 });
       }
     } else if (stall.id === 'beach-park' && pose.z < 18) {
       // 先對正車格軸線再直行進格：舊 S 彎會掃到北側三角錐。
@@ -3579,14 +3737,16 @@ async function bootstrap(): Promise<void> {
       }
       // 山頂營地單格在入口西側停車灣：經正式入口西行進格，
       // 不穿收費場車格／停放車。
-      if (pose.x > -44.8 && pose.z < -76) {
+      if (pose.x > -44.8 && pose.z < -82) {
         points.push({ x: -42, z: -80.5, maxSpeed: 2.2 });
         points.push({ x: -43.4, z: -79.4, maxSpeed: 1.5 });
       }
       points.push({ x: -44.6, z: -76.4, maxSpeed: 0.8 });
-      // 南側寬弧進格：避免車頭被北側水電設施擋住後在格北蠕行。
-      points.push({ x: -45.8, z: -74.8, maxSpeed: 0.65 });
-      points.push({ x: -48, z: -74.5, maxSpeed: 0.55 });
+      // 南側寬弧進格：先拉直對正格軸線 z=-74.5 再西行，避免
+      // 車身停在格北 1m 前後蠕行不宣告（2026-12-23 實測）。
+      points.push({ x: -45.2, z: -75.6, maxSpeed: 0.65 });
+      points.push({ x: -46.8, z: -74.6, halt: true, maxSpeed: 0.6 });
+      points.push({ x: -48.5, z: -74.5, maxSpeed: 0.55 });
       points.push({ x: stall.x, z: stall.z, maxSpeed: 0.45 });
       stopPointIndex = points.length - 1;
       // 越過點讓投影抵達停靠弧長並修正車頭朝向，不停在格北側蠕行。
@@ -3685,6 +3845,12 @@ async function bootstrap(): Promise<void> {
             { x: 22.5, z: 6.8 }, { x: lot.gate.x, z: 7.4 }, { x: lot.gate.x, z: 10.6 },
             { maxSpeed: 1.0 }));
         } else {
+          // 在公路／車庫選黃金海岸格：先沿公路南下、聯絡小路、
+          // 海岸路西行到前庭，不組直線跳點斜切（2026-12-23 撞牆）。
+          if (pose.x > 150) {
+            if (pose.z > -84) points.push({ x: highwayLaneX(true), z: -84, maxSpeed: 3.2 });
+            points.push(...highwayToCoastalPts());
+          }
           // 東側西行靠右車道 → 路口左轉，經全寬迴轉前庭對正閘門。
           points.push({ x: 44, z: 4.4, maxSpeed: 2.4 });
           points.push({ x: 37.5, z: 4.4, maxSpeed: 1.4 });
@@ -3700,7 +3866,15 @@ async function bootstrap(): Promise<void> {
         // 山頂：下層山路先沿正確車道上山；已在上層則沿泥土路
         // 到閘門旁邊直行進通道。入口朝南出場中選同場格則直線
         // 倒車退回通道，不回頭卡閘門機。
-        if (van.y < 23 && getMountainRoadProgress(pose.x, pose.z).dist < 12) {
+        if (pose.x > 100) {
+          // 在公路／車庫選山頂格：公路南下、聯絡小路、海岸路
+          // 西行、環山公路上山，正式路段全程（2026-12-23 規矩）。
+          if (pose.z > -84) points.push({ x: highwayLaneX(true), z: -84, maxSpeed: 3.2 });
+          points.push(...highwayToCoastalPts());
+          points.push(...coastalLanePtsLocal(false, 44, -48));
+          points.push(...mountainUpPtsLocal());
+          pose = { x: -42, z: -80.5, yaw: Math.PI };
+        } else if (van.y < 23 && getMountainRoadProgress(pose.x, pose.z).dist < 12) {
           const arc0 = getMountainRoadProgress(pose.x, pose.z).arc;
           for (let arc = arc0 + 3; arc < MOUNTAIN_ROAD_LENGTH - 4; arc += 2) {
             points.push({ ...getMountainLanePoint(arc, true), maxSpeed: 1.6 });
@@ -3727,11 +3901,14 @@ async function bootstrap(): Promise<void> {
       points.push({ x: stall.x - fx * 4, z: stall.z - fz * 4, maxSpeed: 1.0 });
       points.push({ x: stall.x, z: stall.z, maxSpeed: 1.0 });
     }
+    // 跨區長路線（公路↔海岸／山頂）用公路巡航速，場內短路線維持慢速
+    let routeLen = 0;
+    for (let i = 1; i < points.length; i++) routeLen += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
     const route: AutopilotRoute = {
       points,
       stops: [...extraStops, { pointIndex: stopPointIndex >= 0 ? stopPointIndex : points.length - 1, id: 'autopark', name: stall.label, yaw: stopYaw, inStall: true }],
       destName: stall.label,
-      cruiseSpeed: 3.2,
+      cruiseSpeed: routeLen > 400 ? 10 : 3.2,
     };
     autopilot.route = route;
     autopilot.arcs = routeArcLengths(route.points);
@@ -3751,6 +3928,7 @@ async function bootstrap(): Promise<void> {
 
   /** 每幀駕駛更新時呼叫：回傳要覆寫的手動輸入，或 null 表示沒啟用。 */
   let autopilotStuckT = 0;
+  let autopilotBlockedT = 0;
   const autopilotDriveInput = (
     manual: { throttle: number; steer: number; handbrake: boolean },
     dt = 1 / 60
@@ -3850,6 +4028,16 @@ async function bootstrap(): Promise<void> {
     if (autopilotStuckT > 2.5) {
       return { throttle: step.reversing ? -0.55 : 0.55, steer: step.steer, handbrake: false };
     }
+    // 頂牆／頂閘門保護：車速近零、目標速度也近零、剩餘還很遠
+    // 持續 6 秒就取消自駕停穩，不無限頂著牆橫衝直撞（Mo 卡牆）。
+    if (Math.abs(van.speed) < 0.12 && step.remainingM > 3 && step.targetSpeed <= 0.3 && !step.haltGate) {
+      autopilotBlockedT += dt;
+      if (autopilotBlockedT > 6) {
+        autopilotBlockedT = 0;
+        cancelAutopilot('🛑 自動駕駛前方受阻，已停穩取消 — 請手動接管或重新選格');
+        return { throttle: 0, steer: 0, handbrake: true };
+      }
+    } else autopilotBlockedT = 0;
     return { throttle: step.throttle, steer: step.steer, handbrake: false };
   };
 
@@ -5260,6 +5448,12 @@ async function bootstrap(): Promise<void> {
     if (aim.id === 'tv:intro') {
       journey.openTvVideo();
       hud.showToast('📺 麥力寶介紹影片 — 靜音播放，點 🔊 開聲音', 2600);
+    } else if (aim.id === 'restart') {
+      // 回家後重新出發（2026-12-23 Mo：回到家沒有重新出發選項）：
+      // 回到沙發重新走完整流程（個人裝備→目的地→車庫器材），
+      // 與第一次開始旅程同一入口，不跳過核心順序。
+      beginJourney();
+      hud.showToast('🔄 重新出發 — 從沙發跳起來，再去露營！', 3000);
     } else if (aim.id === 'stand') {
       journey.standUp();
       safeSpawn(new THREE.Vector3(SOFA_POS.x, 0, SOFA_POS.z - 0.9), camping.yaw);
@@ -7579,6 +7773,7 @@ async function bootstrap(): Promise<void> {
         };
         const labels: Record<string, string> = {
           stand: '🛋 從沙發跳起來',
+          restart: '🔄 重新出發',
           'tv:intro': '📺 看麥力寶介紹影片',
           'dest:beach': '🏖 去海邊金黃沙灘',
           'dest:mountain': '⛰ 去山上山頂營地',

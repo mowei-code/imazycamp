@@ -9,6 +9,7 @@ import {
 } from './radio';
 import { Peer, type DataConnection } from 'peerjs';
 import qrcode from 'qrcode-generator';
+import { COPYRIGHT_NOTICE } from './version';
 
 export interface CarPlayTrackDef {
   title: string; artist: string; icon: string;
@@ -134,7 +135,7 @@ export interface CarPlayOverlayState {
     charging: boolean;
   } | null;
   /** 待繳停車費（Mo 2026-12-23）：任何繳費都顯示在 CarPlay，
-   *  點「自動支付」即繳清開閘；無待繳為 null。 */
+   *  點「自動結清」即繳清開閘；無待繳為 null。 */
   parkingPayment: { id: string; name: string; amount: number } | null;
   autopilot: AutopilotOverlayState;
 }
@@ -194,7 +195,7 @@ export interface CarPlayOverlayCallbacks {
   onAutopilotContinue: () => void;
   onAutopilotCancel: () => void;
   onAutoPark: (stallId: string) => void;
-  /** CarPlay 自動支付停車費（五座智慧停車場統一）。 */
+  /** CarPlay 自動結清停車費（五座智慧停車場統一）。 */
   onPayParking: () => void;
   onClose: () => void;
   onPowerOff: () => void;
@@ -378,19 +379,19 @@ interface RemoteEnvelope {
   seq?: number;
 }
 
-// 配對碼字母表：避開易混淆的 0/O、1/I/L，手機手動輸入也好打。
+// 連線代號字母表：避開易混淆的 0/O、1/I/L，手機開啟也好辨識。
 const REMOTE_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
 function remoteRoomToken(): string {
-  // 8 碼配對碼（31^8 ≈ 8.5e11 組合，短效連線猜測不可行）。
-  // 配對碼只放在 QR 連結裡（遊戲公開連結 ?r=CODE#r=CODE），
+  // 8 碼連線代號（31^8 ≈ 8.5e11 組合，短效連線猜測不可行）。
+  // 連線代號只放在 圖碼連結裡（遊戲公開連結 ?r=CODE#r=CODE），
   // 使用者不必輸入（2026-12-16 Mo 明確要求）。
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
   return [...bytes].map((b) => REMOTE_CODE_ALPHABET[b % REMOTE_CODE_ALPHABET.length]).join('');
 }
 
-/** 正規化配對碼：去空白/連字號、轉大寫；舊版 16–64 hex 房間碼亦接受。 */
+/** 正規化連線代號：去空白/連字號、轉大寫；舊版 16–64 hex 連線代號亦接受。 */
 export function normalizeRemoteCode(raw: string | null | undefined): string {
   if (!raw) return '';
   const cleaned = raw.replace(/[\s-]/g, '').toUpperCase();
@@ -406,7 +407,7 @@ function formatRemoteCode(code: string): string {
 const REMOTE_CODE_STORAGE_KEY = 'mazy-carplay-remote-room';
 
 /**
- * 多重偵測遙控配對碼（2026-12-15 Mo 掃 QR 進主頁閃爍後加強）：
+ * 多重偵測遙控連線代號（2026-12-15 Mo 開啟圖碼 進主頁閃爍後加強）：
  * 1) ?r= / ?carplay-remote= 查詢參數；2) #r= / #/r/ / #carplay-remote=
  * hash（App 剝參數時 hash 常保留）；3) 同分頁 sessionStorage（App 內
  * webview 重載剝掉網址時，10 分鐘內仍進遙控頁，不閃主頁）。
@@ -444,14 +445,14 @@ function forgetRemoteCode(): void {
 }
 
 /**
- * MQTT over WebSocket 多 broker 通道（2026-12-15 Mo 實機掃 QR／輸入
- * 配對碼都停在「未連線」後新增）。PeerJS/WebRTC 需要信令 WebSocket
+ * 即時訊息多通道（2026-12-15 Mo 實機開啟圖碼／輸入
+ * 連線代號都停在「未連線」後新增）。PeerJS/WebRTC 需要連線服務
  * 加上兩台裝置 ICE 直連，在 App 內 webview＋家用 NAT 下容易卡在
  * 15 秒逾時（手機畫面正是通用逾時訊息、非 peer-unavailable，
- * 代表房間碼沒錯、是直連沒建立）。MQTT 只需各自連上公開 broker
+ * 代表連線代號沒錯、是直連沒建立）。MQTT 只需各自連上公開通道
  * 的 wss，不需裝置互連；同時連三家 broker、訊息全送，指令以 id
- * 去重、狀態以 seq 去重，任一家通就能操控。配對碼即 topic 密鑰，
- * 知道配對碼者才能訂閱／發指令，與 PeerJS 房間碼同一信任模型。
+ * 去重、狀態以 seq 去重，任一條通就能操控。連線代號即 通道代號，
+ * 知道連線代號者才能訂閱／發指令，與 PeerJS 連線代號同一信任模型。
  */
 const REMOTE_MQTT_BROKERS = [
   'wss://broker.hivemq.com:8884/mqtt',
@@ -499,11 +500,11 @@ class RemoteMqtt {
   private packetId = 1;
   private closed = false;
   private topics: string[] = [];
-  private clientId: string;
+  private linkId: string;
 
   constructor(role: 'host' | 'phone') {
     const rand = Math.random().toString(36).slice(2, 10);
-    this.clientId = `mazy-cp-${role}-${rand}`;
+    this.linkId = `mazy-cp-${role}-${rand}`;
   }
 
   public get openCount(): number { return this.openBrokers.size; }
@@ -556,7 +557,7 @@ class RemoteMqtt {
         mqttEncodeString('MQTT'),
         new Uint8Array([4, 0x02, 0, 60]),
       ]);
-      ws.send(mqttPacket(0x10, mqttConcat([variable, mqttEncodeString(this.clientId)])));
+      ws.send(mqttPacket(0x10, mqttConcat([variable, mqttEncodeString(this.linkId)])));
     };
     ws.onmessage = (e: MessageEvent) => {
       if (!(e.data instanceof ArrayBuffer)) return;
@@ -637,17 +638,17 @@ function remoteMqttTopics(room: string): { cmd: string; state: string } {
 }
 
 /**
- * QR 底址自動辨識（2026-12-16 Mo 指示）：同網域優先、GitHub 備援。
+ * QR 底址自動辨識（2026-12-16 Mo 指示）：同網域優先、備援頁。
  * - 本機 dev／LAN／Vercel／一般網域：QR 連同網域的 assets/remote.html
  *   （自包含遙控頁，隨 assets 一起部署；本機測試不必繞去 GitHub）。
  * - Muse 分享／預覽：App 會剝掉遊戲連結的 ?r=/#r= 參數、子路徑
  *   又 404、外部連線分享被擋（2026-12-15～16 實機證實），QR 改連
- *   GitHub Pages 專屬遙控頁。
- * - 非 http(s)／無法解析的入口：一律 GitHub 備援，保證手機掃得到。
- * - 同網域頁若手機打不開，QR 選單有手動切換 GitHub 備援 QR 的按鈕
+ *   專屬備援遙控頁。
+ * - 非 http(s)／無法解析的入口：一律 備援頁，保證手機掃得到。
+ * - 同網域頁若手機打不開，圖碼選單有手動切換 備援頁圖碼 的按鈕
  *   （主機端無法得知手機是否載入失敗，故備援切換交給使用者一鍵完成）。
- * 連線本身走 MQTT-over-WebSocket（PeerJS/BroadcastChannel 備援），
- * 不要求手機與遊戲同源，換底址不影響配對碼與連線。
+ * 連線本身走 即時訊息通道（PeerJS/BroadcastChannel 備援），
+ * 不要求手機與遊戲同源，換底址不影響連線代號與連線。
  */
 const REMOTE_GITHUB_BASE =
   'https://mowei-code.github.io/mazylab-carplay-remote/';
@@ -657,7 +658,7 @@ export type RemoteHostKind = 'same-origin' | 'localhost' | 'github';
 export interface RemoteBase {
   url: URL;
   kind: RemoteHostKind;
-  /** true = 已用 GitHub 備援（非同網域遙控頁）。 */
+  /** true = 已用 備援頁（非同網域遙控頁）。 */
   fallback: boolean;
 }
 
@@ -701,7 +702,7 @@ export class CarPlayOverlayUI {
   private radioListSignature = '';
   private podcastLists = new Map<string, PodcastListState>();
   private podcastFetchStarted = false;
-  // --- 手機遙控器主機（WebRTC DataChannel，PeerJS 雲端只做信令）---
+  // --- 手機遙控器主機（WebRTC DataChannel，PeerJS 雲端只做連線協調）---
   private remoteRoom = '';
   private remotePeer: Peer | null = null;
   private remoteConns = new Set<DataConnection>();
@@ -716,7 +717,7 @@ export class CarPlayOverlayUI {
   private remoteBroadcastTimer = 0;
   private remoteAutoCloseTimer = 0;
   private remoteSeenCmdIds = new Set<string>();
-  /** 使用者手動切換 GitHub 備援 QR（同網域遙控頁手機打不開時）。 */
+  /** 使用者手動切換 備援頁圖碼（同網域遙控頁手機打不開時）。 */
   private remoteForceGithub = false;
 
   constructor(callbacks: CarPlayOverlayCallbacks) {
@@ -733,7 +734,7 @@ export class CarPlayOverlayUI {
       <div class="cp-parking-alert" data-cp="parking-alert" role="status" aria-live="polite"></div>
       <div class="cp-paybar" data-cp="paybar" role="status" aria-live="polite">
         <div class="cp-paybar-text" data-cp="paybar-text"></div>
-        <button data-cp="pay-parking">🎫 自動支付</button>
+        <button data-cp="pay-parking">🎫 自動結清</button>
       </div>
       <div class="cp-panel" role="dialog" aria-label="CarPlay">
         <div class="cp-rail">
@@ -941,9 +942,9 @@ export class CarPlayOverlayUI {
       const pay = state.parkingPayment;
       paybar.classList.toggle('show', !!pay);
       const payText = this.root.querySelector<HTMLElement>('[data-cp="paybar-text"]');
-      if (payText && pay) payText.textContent = `🎫 ${pay.name}待繳 NT$${pay.amount} — CarPlay 自動支付，繳完閘門開啟`;
+      if (payText && pay) payText.textContent = `🎫 ${pay.name}待繳 NT$${pay.amount} — CarPlay 自動結清，繳完閘門開啟`;
       const payBtn = this.root.querySelector<HTMLButtonElement>('[data-cp="pay-parking"]');
-      if (payBtn && pay) payBtn.textContent = `🎫 自動支付 NT$${pay.amount}`;
+      if (payBtn && pay) payBtn.textContent = `🎫 自動結清 NT$${pay.amount}`;
     }
     if (!this.isOpen()) return;
     const set = (key: string, text: string) => {
@@ -1295,20 +1296,20 @@ export class CarPlayOverlayUI {
     }
   }
 
-  // ================= 手機遙控器（QR Code + WebRTC） =================
-  // 方案：QR 連結帶一組隨機房間碼；手機開啟同一個遊戲網址的
-  // ?r=<房間碼> 手機版頁面，透過 PeerJS 公開信令伺服器
+  // ================= 手機遙控器（圖碼 + 即時連線） =================
+  // 方案：圖碼連結帶一組隨機連線代號；手機開啟同一個遊戲網址的
+  // ?r=<連線代號> 手機版頁面，透過 PeerJS 公開連線服務
   // （只交換連線資訊）建立 WebRTC DataChannel 直連本機，指令與狀態
   // 都走加密的點對點通道。同一個瀏覽器開的遙控頁另有 BroadcastChannel
   // 本機通道備援。限制：兩邊都要有網路；極少數嚴格 NAT 環境直連可能
   // 失敗（PeerJS 雲端含 TURN 中繼，多數家用網路可通）。
 
-  /** 點「遙控器」：跳出 QR 選單並啟動遙控主機（已啟動就沿用同一組 QR）。 */
+  /** 點「遙控器」：跳出 圖碼選單並啟動遙控主機（已啟動就沿用同一組圖碼）。 */
   public openRemote(): void {
     if (!this.remoteRoom) this.startRemoteHost(remoteRoomToken());
     else if (!this.remotePeer || this.remotePeer.destroyed || this.remotePeer.disconnected || !this.remoteMqtt) {
-      // 主機曾因切換 App／斷線失效時，沿用同一配對碼重新註冊，
-      // 已掃的 QR／已輸入的配對碼不必換（2026-12-15 實機未連線）。
+      // 主機曾因切換 App／斷線失效時，沿用同一連線代號重新註冊，
+      // 已開啟的圖碼／已帶入的連線代號不必換（2026-12-15 實機未連線）。
       const room = this.remoteRoom;
       this.teardownRemoteHost();
       this.startRemoteHost(room);
@@ -1325,8 +1326,8 @@ export class CarPlayOverlayUI {
   }
 
   /**
-   * 連線成功自動關閉 QR 視窗（Mo 2026-12-23）：只在「未連線→已連線」
-   * 的那一刻、且 QR 視窗正開著時觸發；先讓綠色「已連線」狀態停留
+   * 連線成功自動關閉 圖碼視窗（Mo 2026-12-23）：只在「未連線→已連線」
+   * 的那一刻、且 圖碼視窗正開著時觸發；先讓綠色「已連線」狀態停留
    * 約 0.9 秒看得見，再自動關閉。已連線時使用者自己重開視窗（換圖碼／
    * 停止遙控／再連一台）不會被自動關掉。
    */
@@ -1341,7 +1342,7 @@ export class CarPlayOverlayUI {
     }, 900);
   }
 
-  /** 換一組圖碼：舊房間碼立刻失效，已連線手機會斷開。 */
+  /** 換一組圖碼：舊連線代號立刻失效，已連線手機會斷開。 */
   public regenerateRemote(): void {
     this.teardownRemoteHost();
     this.startRemoteHost(remoteRoomToken());
@@ -1379,8 +1380,8 @@ export class CarPlayOverlayUI {
 
   private remoteUrl(): string {
     const { url } = this.remoteBase();
-    // 配對碼同時放查詢參數與 hash，任一被剝掉另一個還在就能連；
-    // 掃描直達遙控電源頁，不進遊戲主頁、不必打配對碼。
+    // 連線代號同時放查詢參數與 hash，任一被剝掉另一個還在就能連；
+    // 掃描直達遙控電源頁，不進遊戲主頁、不必輸入任何代號。
     url.searchParams.set('r', this.remoteRoom);
     url.hash = `r=${this.remoteRoom}`;
     return url.toString();
@@ -1413,7 +1414,7 @@ export class CarPlayOverlayUI {
       };
       mqtt.connect([topics.cmd]);
     } catch { this.remoteMqtt = null; }
-    // 跨裝置備援：PeerJS 公開信令 + WebRTC DataChannel。
+    // 跨裝置備援：PeerJS 公開連線服務 + WebRTC DataChannel。
     try {
       const peer = new Peer(`mazy-cp-${room}`, { debug: 0 });
       this.remotePeer = peer;
@@ -1440,7 +1441,7 @@ export class CarPlayOverlayUI {
         if (this.remotePeer !== peer) return;
         const type = (err as { type?: string }).type || '';
         if (type === 'unavailable-id') {
-          // 房間碼撞號（極罕見）：自動換一組。
+          // 連線代號撞號（極罕見）：自動換一組。
           this.regenerateRemote();
           return;
         }
@@ -1458,7 +1459,7 @@ export class CarPlayOverlayUI {
       this.setRemoteStatus('此瀏覽器不支援即時連線，遙控無法使用。', 'err');
     }
     // 週期重送狀態：手機晚連上／漏收 hello 回應時，2 秒內自動同步，
-    // 不必重掃 QR（2026-12-16 連線修復）。
+    // 不必重開啟圖碼（2026-12-16 連線修復）。
     window.clearInterval(this.remoteBroadcastTimer);
     this.remoteBroadcastTimer = window.setInterval(() => {
       if (this.remoteRoom && (this.remoteMqttClient || this.remoteConns.size > 0 || this.remoteBcClient)) {
@@ -1512,7 +1513,7 @@ export class CarPlayOverlayUI {
     }
     const fallbackBtn = this.root.querySelector<HTMLButtonElement>('[data-cp="remote-fallback"]');
     if (fallbackBtn) {
-      // 已自動走 GitHub（Muse 等入口）時切換無意義，隱藏按鈕。
+      // 已自動走備援頁（Muse 等入口）時切換無意義，隱藏按鈕。
       const autoGithub = !this.remoteForceGithub && base.kind === 'github';
       fallbackBtn.style.display = autoGithub ? 'none' : '';
       fallbackBtn.textContent = this.remoteForceGithub
@@ -1809,7 +1810,7 @@ export class CarPlayOverlayUI {
 }
 
 // ================= 手機版 CarPlay 遙控頁 =================
-// 手機掃 QR 開啟 ?r=<房間碼> 時，不啟動遊戲，改顯示
+// 手機開啟圖碼 開啟 ?r=<連線代號> 時，不啟動遊戲，改顯示
 // 手機格式的 CarPlay 遙控器：五個分頁（音樂／收音機／導航／車控／
 // 自動駕駛）功能與車上大面板相同，指令經 WebRTC 直連送回遊戲。
 
@@ -1970,13 +1971,18 @@ html,body{background:#05080f}
 .rm-tab{border-radius:19px;transition:background .2s,color .2s,transform .12s}
 .rm-tab.active{background:linear-gradient(150deg,rgba(56,189,248,.85),rgba(37,99,235,.75));box-shadow:0 0 24px rgba(56,189,248,.55),inset 0 1px 0 rgba(255,255,255,.45);color:#fff}
 .rm-tab:active,.rm-app:active,.rm-big:active{transform:scale(.96)}
+/* 版權宣告（Mo 2026-12-23）：頁尾白色小字，待機電源畫面與主畫面捲到底都看得到，不擋任何按鈕。
+   wrap 改直向 flex＋滿高，頁尾 margin-top:auto 貼齊底部預留區，主畫面內容短時也不會被浮動分頁列遮住 */
+.rm-wrap{display:flex;flex-direction:column;min-height:100dvh}
+#carplay-remote.standby .rm-wrap{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.rm-copyright{margin:auto 0 4px;padding-top:22px;text-align:center;color:rgba(255,255,255,.75);font-size:12px;font-weight:600;letter-spacing:.3px;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.rm-standby-power{animation:none}}
 `;
 
 type RemoteRadioState = typeof radioPlayer.state;
 
 /**
- * 顯示手機遙控頁並回傳 true（不啟動遊戲）。配對碼來源依序：
+ * 顯示手機遙控頁並回傳 true（不啟動遊戲）。連線代號來源依序：
  * 手動輸入 override → ?r= 參數 → #r= hash → sessionStorage（見 detectRemoteCode）。
  */
 export function initCarPlayRemoteMode(overrideCode?: string): boolean {
@@ -2006,7 +2012,7 @@ export function initCarPlayRemoteMode(overrideCode?: string): boolean {
       <div class="rm-parking-alert" data-rm="parking-alert" role="status" aria-live="polite"></div>
       <div class="rm-paybar" data-rm="paybar" role="status" aria-live="polite">
         <div class="rm-paybar-text" data-rm="paybar-text"></div>
-        <button data-rm="pay-parking">🎫 自動支付</button>
+        <button data-rm="pay-parking">🎫 自動結清</button>
       </div>
       <div class="rm-standby">
         <div class="rm-standby-title">🚐 MAZYLAB CarPlay</div>
@@ -2125,6 +2131,7 @@ export function initCarPlayRemoteMode(overrideCode?: string): boolean {
           <button class="rm-big cancel" data-rm="ap-cancel" style="display:none">✕ 取消自動駕駛，手動接管</button>
         </section>
       </div>
+      <footer class="rm-copyright" data-rm="copyright">${COPYRIGHT_NOTICE}</footer>
     </div>
     <nav class="rm-tabs">
       <button class="rm-tab active" data-rm-tab="home">🏠<br>主畫面</button>
@@ -2166,7 +2173,7 @@ class CarPlayRemoteClient {
   private parkSignature = '';
   private connectTimer = 0;
   private get transport(): boolean { return this.transports.size > 0; }
-  /** 是否已按電源進入主畫面（掃 QR 先停在電源開關畫面）。 */
+  /** 是否已按電源進入主畫面（開啟圖碼 先停在電源開關畫面）。 */
   private entered = false;
   private powerRequested = false;
 
@@ -2218,7 +2225,7 @@ class CarPlayRemoteClient {
       this.bc.onmessage = (e: MessageEvent) => this.handleEnvelope(e.data as RemoteEnvelope, 'bc');
       this.bc.postMessage({ kind: 'hello' } satisfies RemoteEnvelope);
     } catch { this.bc = null; }
-    // 主通道：MQTT over WebSocket 三家 broker 同時連、自動重連，
+    // 主通道：即時訊息三條通道 同時連、自動重連，
     // 不需手機與遊戲裝置 WebRTC 直連（2026-12-15 實機未連線修復）。
     try {
       const mqtt = new RemoteMqtt('phone');
@@ -2529,9 +2536,9 @@ class CarPlayRemoteClient {
       const pay = s.parkingPayment;
       paybar.classList.toggle('show', !!pay);
       const payText = this.q('paybar-text');
-      if (payText && pay) payText.textContent = `🎫 ${pay.name}待繳 NT$${pay.amount} — 自動支付，繳完閘門開啟`;
+      if (payText && pay) payText.textContent = `🎫 ${pay.name}待繳 NT$${pay.amount} — 自動結清，繳完閘門開啟`;
       const payBtn = this.q('pay-parking') as HTMLButtonElement | null;
-      if (payBtn && pay) payBtn.textContent = `🎫 自動支付 NT$${pay.amount}`;
+      if (payBtn && pay) payBtn.textContent = `🎫 自動結清 NT$${pay.amount}`;
     }
     const standbySub = this.q('standby-sub');
     if (standbySub && !this.entered) {
