@@ -8748,6 +8748,7 @@ async function bootstrap(): Promise<void> {
     }),
     startGame: () => startGame(),
     journeyInteract,
+    getTvDebug: () => journey.tvDebugState,
     teleportVan(x: number, z: number, yaw: number) {
       van.teleport(x, z, yaw);
       stepSimulation(1 / 60);
@@ -9205,12 +9206,13 @@ async function bootstrap(): Promise<void> {
       spinnerEl.classList.add('hidden');
     }
   }, 200);
-  // 影片優先模式（2026-12-22 Mo：首頁影片與電視放大影片都很卡）：
-  // 首頁影片是不透明全屏背景，背後 3D 世界看不見——暖機 3 幀
-  // （編譯 shader）後完全停模擬/停渲染，把 GPU 與解碼器讓給影片；
-  // 電視放大面板開著時 3D 降到約 12fps，影片本身維持原生幀率。
+  // 影片優先模式（2026-12-22/23 Mo：電視介紹影片仍卡）：
+  // 首頁暖機 3 幀（編譯 shader）後完全停模擬/停渲染；
+  // 電視放大面板開著時背後 3D 完全暫停模擬/渲染（舊版 12fps 仍卡），
+  // 保留最後一幀客廳畫面在面板四周，把解碼器/GPU/合成全讓給影片
+  // 原生幀率。只保留電視出聲時背景音樂讓路的廉價更新。
   // 開始旅程／關面板後下一幀立即恢復全速，不改任何流程。
-  let tvPanelAccMs = 0;
+  let tvPanelViewportKey = '';
   const animate = (now: number) => {
     requestAnimationFrame(animate);
     spinnerFrames++;
@@ -9224,12 +9226,19 @@ async function bootstrap(): Promise<void> {
     const rawDt = timer.getDelta();
     pollHardwareGamepad();
     if (state.screen === 'title' && spinnerFrames > 3) return;
-    applyLightBudget(now);
     if (journey.tvVideoOpen) {
-      tvPanelAccMs += rawDt * 1000;
-      if (tvPanelAccMs < 1000 / 12) return;
-      tvPanelAccMs = 0;
+      audio.setTvAudioAudible(journey.tvAudioAudible);
+      // 面板開著期間視窗尺寸改變會清空 canvas buffer：補渲染一幀
+      // 客廳背景，其餘時間完全不模擬/不渲染。
+      const key = `${viewportWidth}x${viewportHeight}`;
+      if (key !== tvPanelViewportKey) {
+        tvPanelViewportKey = key;
+        renderer.render(scene, camera);
+      }
+      return;
     }
+    tvPanelViewportKey = '';
+    applyLightBudget(now);
     const dt = Math.min(rawDt, 0.05);
     if (!paused) {
       stepSimulation(dt);

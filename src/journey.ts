@@ -1597,6 +1597,43 @@ export class JourneySystem {
   private tvLastDrawnTime = -1;
   private tvTmpVec = new THREE.Vector3();
   public tvVideoOpen = false;
+  /** 介紹影片流暢排程（2026-12-23 Mo 登入後影片仍卡）：
+   *  首頁不載入；進客廳才串流，緩衝足夠才起播，避免邊載邊卡。
+   *  tvPlayWanted 記住「應該播」意圖，canplay/progress 到達時再真正 play；
+   *  tvPlayPending 防止重複 play() 互相打斷（AbortError／起播抖動）。 */
+  private tvSourceAttached = false;
+  private tvPlayWanted = false;
+  private tvPlayPending = false;
+  private tvBuffering = false;
+  /** 供實機／headless 定位卡頓：緩衝秒數、readyState、貼圖預算。 */
+  public get tvDebugState(): Record<string, unknown> {
+    const v = this.tvVideoEl;
+    let bufferedAhead = 0;
+    if (v) {
+      for (let i = 0; i < v.buffered.length; i++) {
+        if (v.buffered.start(i) <= v.currentTime + 0.05 && v.buffered.end(i) > v.currentTime) {
+          bufferedAhead = Math.max(bufferedAhead, v.buffered.end(i) - v.currentTime);
+        }
+      }
+    }
+    return {
+      sourceAttached: this.tvSourceAttached,
+      playWanted: this.tvPlayWanted,
+      playPending: this.tvPlayPending,
+      buffering: this.tvBuffering,
+      panelOpen: this.tvVideoOpen,
+      paused: v?.paused ?? null,
+      muted: v?.muted ?? null,
+      currentTime: v ? Number(v.currentTime.toFixed(3)) : null,
+      duration: v && Number.isFinite(v.duration) ? Number(v.duration.toFixed(3)) : null,
+      readyState: v?.readyState ?? null,
+      networkState: v?.networkState ?? null,
+      bufferedAhead: Number(bufferedAhead.toFixed(3)),
+      textureWidth: this.tvCanvas?.width ?? null,
+      textureHeight: this.tvCanvas?.height ?? null,
+      textureFpsCap: 6,
+    };
+  }
   /** 電視影片目前是否真的出聲（播放中、未靜音、音量>0）：
    *  main 據此讓背景音樂自動讓路，不與電視聲重疊（2026-12-22 Mo）。 */
   public get tvAudioAudible(): boolean {
@@ -1896,18 +1933,20 @@ export class JourneySystem {
     // 2026-12-21 Mo：影片仍卡、面板佔比太大——再壓到約 1/3 螢幕寬，
     // 邊框／陰影也縮小，減少 iPad 每格合成面板的面積與模糊範圍。
     panel.style.cssText =
-      'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:58;display:block;' +
-      'width:min(430px,84vw,calc((100vh - 64px) * 16 / 9));' +
-      'background:rgba(10,16,14,0.96);border:2px solid rgba(255,240,200,0.85);border-radius:14px;' +
-      'box-shadow:0 8px 24px rgba(0,0,0,0.45);overflow:hidden;' +
+      'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) translateZ(0);z-index:58;display:block;' +
+      'width:min(430px,84vw,calc((100vh - 64px) * 16 / 9));contain:layout paint;' +
+      'background:rgba(10,16,14,0.96);border:2px solid rgba(255,240,200,0.85);border-radius:10px;' +
+      // 陰影模糊半徑是 iPad 每格合成成本：縮小陰影，影片畫面本身不降質。
+      'box-shadow:0 4px 12px rgba(0,0,0,0.4);overflow:hidden;' +
       'font:700 14px/1.4 "PingFang TC","Microsoft JhengHei",sans-serif;color:#fff6e0';
     const video = document.createElement('video');
     video.id = 'journey-tv-video';
-    video.src = 'assets/video/intro-mailibao.mp4';
-    // 不在首頁預載整支影片（和首頁背景影片搶頻寬／解碼器會卡）；
-    // 進客廳 ensureLivingTvPlayback 播放時才串流，檔案已降為
-    // 640×360/20fps/H.264 Main 無 B-frame，放大面板也夠清楚。
-    video.preload = 'metadata';
+    // 首頁完全不掛 src、不預載（2026-12-23）：Journey 在首頁就建構，
+    // 舊版建構時就掛 src+metadata，瀏覽器可能提前下載/建解碼器和
+    // 首頁/進場載入搶資源。進客廳 attachTvSource() 才掛來源串流；
+    // 原片維持 640×360/20fps/H.264 Main 無 B-frame，不再重編碼降質，
+    // 故事、聲音、燒錄字幕完整保留。
+    video.preload = 'none';
     video.disablePictureInPicture = true;
     video.playsInline = true;
     // 進客廳自動在電視上播放必須靜音（瀏覽器 autoplay 政策，iPad 亦然）；
@@ -1918,7 +1957,7 @@ export class JourneySystem {
     video.volume = 0.9;
     video.setAttribute('playsinline', '');
     video.setAttribute('muted', '');
-    video.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;background:#000';
+    video.style.cssText = 'display:block;width:100%;aspect-ratio:16/9;background:#000;transform:translateZ(0)';
     // 精簡控制列（2026-12-21 Mo）：面板下方只留小圖示按鈕壓到最小，
     // 不用大按鈕和整行說明字佔比例；返回原電視用轉彎箭頭圖示。
     const bar = document.createElement('div');
@@ -1976,33 +2015,47 @@ export class JourneySystem {
     this.tvStatusEl = status;
     this.setTvPanelVisible(false);
     const sync = () => this.syncTvControls();
+    video.addEventListener('playing', () => { this.tvBuffering = false; sync(); });
     video.addEventListener('play', sync);
     video.addEventListener('pause', sync);
     video.addEventListener('ended', sync);
     video.addEventListener('volumechange', sync);
-    // 影片資料就緒才把電視本體換成 VideoTexture（載入前保留原風景圖，不黑屏）；
-    // 若已在客廳，順勢確保靜音循環播放。
+    // 緩衝中只標記狀態，不重複呼叫 play() 硬催（會打斷起播造成抖動）；
+    // 電視貼圖在 currentTime 不前進時本來就不重畫/重傳。
+    const onBuffering = () => { if (this.tvPlayWanted) this.tvBuffering = true; sync(); };
+    video.addEventListener('waiting', onBuffering);
+    video.addEventListener('stalled', onBuffering);
+    // 資料就緒才貼電視貼圖（載入前保留原風景圖，不黑屏）；緩衝達門檻
+    // 才真正起播。progress 也檢查：Safari 有時不送 canplaythrough，
+    // 但 buffered 秒數已足夠順播，不必等整支下載完。
     const onReady = () => {
       this.attachTvVideoTexture();
-      if (!this.tvVideoOpen) this.ensureLivingTvPlayback();
+      if (this.tvPlayWanted) this.tryPlayTvVideo();
       sync();
     };
     video.addEventListener('loadeddata', onReady);
     video.addEventListener('canplay', onReady);
+    video.addEventListener('canplaythrough', onReady);
+    video.addEventListener('progress', onReady);
     playBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (video.paused || video.ended) {
         if (video.ended) video.currentTime = 0;
         // 播放／暫停不改變聲音選擇：靜音就靜音播，開了聲音才有聲。
-        void video.play().catch(sync);
-      } else video.pause();
+        // 使用者明確按播放：不等緩衝門檻，立即嘗試起播。
+        this.requestTvPlayback(true);
+      } else {
+        this.tvPlayWanted = false;
+        video.pause();
+      }
+      sync();
     });
     soundBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (video.muted) {
         if (video.volume <= 0) { video.volume = 0.9; vol.value = '0.9'; }
         video.muted = false;
-        if (video.paused) void video.play().catch(sync);
+        if (video.paused) this.requestTvPlayback(true);
       } else {
         video.muted = true;
       }
@@ -2023,13 +2076,75 @@ export class JourneySystem {
     // 保險：若瀏覽器擋下進客廳的靜音 autoplay，使用者任何一次點按後
     // 再試著讓客廳電視靜音循環（面板開著時不干預使用者的播放／聲音選擇）。
     document.addEventListener('pointerdown', () => {
-      if (!this.tvVideoOpen && this.tvVideoEl?.paused) this.ensureLivingTvPlayback();
+      if (!this.tvVideoOpen && this.tvPlayWanted && this.tvVideoEl?.paused) this.ensureLivingTvPlayback();
     }, { passive: true });
     sync();
   }
 
   private isLivingStage(): boolean {
     return this.stage === 'sofa' || this.stage === 'living' || this.stage === 'returned';
+  }
+
+  /** 進客廳／開面板才掛影片來源並開始串流；首頁零載入、零解碼。 */
+  private attachTvSource(): void {
+    const video = this.tvVideoEl;
+    if (!video || this.tvSourceAttached) return;
+    this.tvSourceAttached = true;
+    video.preload = 'auto';
+    video.src = 'assets/video/intro-mailibao.mp4';
+    video.load();
+  }
+
+  /** 目前播放點往前已緩衝秒數。 */
+  private tvBufferedAhead(): number {
+    const video = this.tvVideoEl;
+    if (!video) return 0;
+    let ahead = 0;
+    for (let i = 0; i < video.buffered.length; i++) {
+      if (video.buffered.start(i) <= video.currentTime + 0.05 && video.buffered.end(i) > video.currentTime) {
+        ahead = Math.max(ahead, video.buffered.end(i) - video.currentTime);
+      }
+    }
+    return ahead;
+  }
+
+  /** 緩衝是否足夠順播：readyState>=3（未來資料）或往前緩衝>=1.5 秒。
+   *  不等 canplaythrough／整支下載完，Safari 該事件可能永遠不來。 */
+  private tvReadyToPlay(): boolean {
+    const video = this.tvVideoEl;
+    if (!video) return false;
+    return video.readyState >= 3 || this.tvBufferedAhead() >= 1.5;
+  }
+
+  /** 唯一 play() 入口：已在播／起播中就不重複呼叫，避免互相打斷。 */
+  private tryPlayTvVideo(force = false): void {
+    const video = this.tvVideoEl;
+    if (!video || !this.tvPlayWanted || this.tvPlayPending || !video.paused) return;
+    if (!force && !this.tvReadyToPlay()) {
+      this.tvBuffering = true;
+      this.syncTvControls();
+      return;
+    }
+    this.tvPlayPending = true;
+    const done = () => {
+      this.tvPlayPending = false;
+      this.syncTvControls();
+    };
+    try {
+      const p = video.play();
+      if (p && typeof p.then === 'function') p.then(done, done);
+      else done();
+    } catch {
+      done();
+    }
+  }
+
+  /** 表達播放意圖並嘗試起播；force=true 供使用者明確操作（按播放/開聲音/點電視）。 */
+  private requestTvPlayback(force = false): void {
+    this.attachTvSource();
+    this.tvPlayWanted = true;
+    this.tryPlayTvVideo(force);
+    this.syncTvControls();
   }
 
   /** 放大面板顯示／隱藏。隱藏時不 display:none，而是縮到 2px 近透明，
@@ -2042,11 +2157,11 @@ export class JourneySystem {
       panel.style.height = 'auto';
       panel.style.left = '50%';
       panel.style.top = '50%';
-      panel.style.transform = 'translate(-50%,-50%)';
+      panel.style.transform = 'translate(-50%,-50%) translateZ(0)';
       panel.style.opacity = '1';
       panel.style.pointerEvents = 'auto';
       panel.style.border = '2px solid rgba(255,240,200,0.85)';
-      panel.style.boxShadow = '0 8px 24px rgba(0,0,0,0.45)';
+      panel.style.boxShadow = '0 4px 12px rgba(0,0,0,0.4)';
       panel.style.zIndex = '58';
       panel.setAttribute('aria-hidden', 'false');
     } else {
@@ -2069,10 +2184,11 @@ export class JourneySystem {
     if (this.tvTextureAttached || !this.tvScreen || !this.tvVideoEl) return;
     if (this.tvVideoEl.readyState < 2) return;
     const canvas = document.createElement('canvas');
-    // 電視本體在畫面中不大：320x180 足夠，逐格上傳量比 384x216 再少約 31%
-    // （2026-12-22 Mo 電視放大仍卡，繼續壓解碼／貼圖／合成負擔）。
-    canvas.width = 320;
-    canvas.height = 180;
+    // 電視本體在畫面中不大：256x144 足夠辨識故事畫面，配合 6fps 上傳量
+    // 約為舊 320x180/8fps 的 48%。放大面板直接播原片 640x360，
+    // 字幕清晰度不受此貼圖預算影響（2026-12-23 Mo 影片仍卡）。
+    canvas.width = 256;
+    canvas.height = 144;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.imageSmoothingEnabled = true;
@@ -2129,23 +2245,27 @@ export class JourneySystem {
     if (this.tvStatusEl) {
       this.tvStatusEl.textContent = video.ended
         ? '播完了'
-        : video.paused
-          ? '已暫停'
-          : video.muted
-            ? '麥力寶介紹影片・靜音播放中'
-            : '麥力寶介紹影片・聲音開啟';
+        : this.tvBuffering && this.tvPlayWanted
+          ? '麥力寶介紹影片・載入中'
+          : video.paused
+            ? '已暫停'
+            : video.muted
+              ? '麥力寶介紹影片・靜音播放中'
+              : '麥力寶介紹影片・聲音開啟';
     }
   }
 
-  /** 在客廳且面板未開：電視本體靜音循環播放介紹影片。 */
+  /** 在客廳且面板未開：電視本體靜音循環播放介紹影片。
+   *  緩衝未達門檻先不硬播，保留風景圖，canplay/progress 到達自動起播。 */
   private ensureLivingTvPlayback(): void {
     const video = this.tvVideoEl;
     if (!video || this.tvVideoOpen || !this.isLivingStage()) return;
     video.loop = true;
     video.muted = true;
+    this.attachTvSource();
     this.attachTvVideoTexture();
     if (video.ended) video.currentTime = 0;
-    if (video.paused) void video.play().catch(() => this.syncTvControls());
+    this.requestTvPlayback(false);
     this.drawTvFrame();
     this.syncTvControls();
   }
@@ -2153,6 +2273,8 @@ export class JourneySystem {
   /** 離開客廳：關面板、靜音並暫停，不在車庫／路上繼續播。 */
   private suspendTvVideo(): void {
     this.tvVideoOpen = false;
+    this.tvPlayWanted = false;
+    this.tvBuffering = false;
     this.setTvPanelVisible(false);
     if (this.tvVideoEl) {
       this.tvVideoEl.muted = true;
@@ -2161,7 +2283,8 @@ export class JourneySystem {
     this.syncTvControls();
   }
 
-  /** 觸控／白點點電視：放大到第一人稱眼前，預設仍靜音，聲音由使用者開。 */
+  /** 觸控／白點點電視：放大到第一人稱眼前，預設仍靜音，聲音由使用者開。
+   *  使用者明確點開：立即嘗試起播（不等緩衝門檻），已在播則不重複 play。 */
   public openTvVideo(): void {
     if (!this.tvPanelEl || !this.tvVideoEl) return;
     this.tvVideoOpen = true;
@@ -2174,12 +2297,13 @@ export class JourneySystem {
       if (this.tvVolumeEl) this.tvVolumeEl.value = '0.9';
     }
     if (video.ended) video.currentTime = 0;
+    this.attachTvSource();
     this.attachTvVideoTexture();
+    this.requestTvPlayback(true);
     this.syncTvControls();
-    void video.play().catch(() => this.syncTvControls());
   }
 
-  /** 關閉放大面板回客廳：電視續靜音循環播放。 */
+  /** 關閉放大面板回客廳：電視續靜音循環播放（已在播不重複起播）。 */
   public closeTvVideo(): void {
     this.tvVideoOpen = false;
     this.setTvPanelVisible(false);
@@ -2188,7 +2312,10 @@ export class JourneySystem {
       this.tvVideoEl.loop = true;
     }
     if (this.isLivingStage()) this.ensureLivingTvPlayback();
-    else this.tvVideoEl?.pause();
+    else {
+      this.tvPlayWanted = false;
+      this.tvVideoEl?.pause();
+    }
     this.syncTvControls();
   }
 
@@ -6279,14 +6406,14 @@ export class JourneySystem {
       this.updateStoreGlbLifecycle();
     }
     this.shoreTime.value = this.elapsed; // 公路海面泡沫／波紋推進
-    // 客廳電視靜音循環：約 8fps 把影片畫格畫到電視貼圖（面板開著時不用）；
-    // 電視本體在畫面中不大，8fps/320x180 足夠且大幅降低貼圖上傳量。
+    // 客廳電視靜音循環：約 6fps 把影片畫格畫到電視貼圖（面板開著時不用）；
+    // 電視本體在畫面中不大，6fps/256x144 足夠且大幅降低貼圖上傳量。
     // 鏡頭沒看向電視（背對／畫面外）或頁面在背景時完全不畫、不上傳，
     // 避免白白佔用 iPad 的解碼後處理與 GPU 上傳（2026-12-21 Mo 仍卡）。
     if (this.isLivingStage() && !this.tvVideoOpen && this.tvVideoEl && !this.tvVideoEl.paused &&
         !document.hidden) {
       this.tvFrameTimer += dt;
-      if (this.tvFrameTimer >= 1 / 8) {
+      if (this.tvFrameTimer >= 1 / 6) {
         this.tvFrameTimer = 0;
         if (this.tvScreenInView()) {
           this.attachTvVideoTexture();
