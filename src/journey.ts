@@ -1597,6 +1597,12 @@ export class JourneySystem {
   private tvLastDrawnTime = -1;
   private tvTmpVec = new THREE.Vector3();
   public tvVideoOpen = false;
+  /** 電視影片目前是否真的出聲（播放中、未靜音、音量>0）：
+   *  main 據此讓背景音樂自動讓路，不與電視聲重疊（2026-12-22 Mo）。 */
+  public get tvAudioAudible(): boolean {
+    const v = this.tvVideoEl;
+    return !!v && !v.paused && !v.ended && !v.muted && v.volume > 0;
+  }
   private checklistEl: HTMLDivElement;
   private gearSelectionEl: HTMLDivElement;
   /** 點客廳男女主角橢圓按鈕跳出的服飾勾選選單（2026-12-15 Mo）。 */
@@ -1661,6 +1667,7 @@ export class JourneySystem {
   private storeGlbLoaded = new Map<string, THREE.Group>();
   private storeGlbLoading = new Set<string>();
   private storeGlbGeneration = new Map<string, number>();
+  private storeGlbRetryAt = 0;
   /** 家前停車場收費閘門欄杆（完整跨開口，車靠近自動往上抬）。 */
   private homeGateArm: THREE.Group | null = null;
   public homeGateOpen01 = 0;
@@ -1897,7 +1904,11 @@ export class JourneySystem {
     const video = document.createElement('video');
     video.id = 'journey-tv-video';
     video.src = 'assets/video/intro-mailibao.mp4';
-    video.preload = 'auto';
+    // 不在首頁預載整支影片（和首頁背景影片搶頻寬／解碼器會卡）；
+    // 進客廳 ensureLivingTvPlayback 播放時才串流，檔案已降為
+    // 640×360/20fps/H.264 Main 無 B-frame，放大面板也夠清楚。
+    video.preload = 'metadata';
+    video.disablePictureInPicture = true;
     video.playsInline = true;
     // 進客廳自動在電視上播放必須靜音（瀏覽器 autoplay 政策，iPad 亦然）；
     // 聲音只在使用者於放大面板明確按「開聲音」後才開啟。
@@ -2058,10 +2069,10 @@ export class JourneySystem {
     if (this.tvTextureAttached || !this.tvScreen || !this.tvVideoEl) return;
     if (this.tvVideoEl.readyState < 2) return;
     const canvas = document.createElement('canvas');
-    // 電視本體在畫面中不大：384x216 足夠，逐格上傳量再比 480x270 少約 36%
-    // （2026-12-21 Mo 影片仍卡，繼續壓解碼／貼圖／合成負擔）。
-    canvas.width = 384;
-    canvas.height = 216;
+    // 電視本體在畫面中不大：320x180 足夠，逐格上傳量比 384x216 再少約 31%
+    // （2026-12-22 Mo 電視放大仍卡，繼續壓解碼／貼圖／合成負擔）。
+    canvas.width = 320;
+    canvas.height = 180;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.imageSmoothingEnabled = true;
@@ -4506,7 +4517,7 @@ export class JourneySystem {
         const model = gltf.scene;
         model.rotation.x = -Math.PI / 2;
         const info = normalizeImportedModel(model, {
-          doubleSide: true, roughness: 0.68, emissiveIntensity: 0.06, maxMetalness: 0,
+          doubleSide: true, roughness: 0.68, emissiveIntensity: 0.16, maxMetalness: 0,
         });
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
@@ -4516,7 +4527,7 @@ export class JourneySystem {
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const m of mats as THREE.MeshStandardMaterial[]) {
             if ((m.name ?? '').startsWith('glass_') || m.transparent) m.emissiveIntensity = 0.03;
-            else if (!m.map) m.emissiveIntensity = 0.08;
+            else if (!m.map) m.emissiveIntensity = 0.16;
           }
         });
         outer.add(model);
@@ -4552,25 +4563,39 @@ export class JourneySystem {
     }
   }
 
-  /** 依玩家／車焦點載入近店、卸載遠店；applyVisibility 每段距離呼叫。 */
+  /**
+   * 依玩家／車焦點載入近店、卸載遠店（2026-12-22 Mo 材質又不見，
+   * 核心處理）：兩店相距 440m，舊門檻 300/430 在中段會讓兩店
+   * 同時常駐（各 31–34 張貼圖），正是 iPad 貼圖壓力來源之一。
+   * 改為永遠只常駐「最近的一間」：最近店 340m 內載入，另一間
+   * 一旦明顯較遠就卸載釋放；最近店超過 460m 也卸載。載入失敗
+   * 由 update() 每 2 秒重試（舊版只在移動 2m 時檢查，站在店裡
+   * 載入失敗就永遠是空殼，看起來就是材質消失）。
+   */
   private updateStoreGlbLifecycle(): void {
-    for (const store of HIGHWAY_STORES) {
-      if (store.kind !== 'store') continue;
-      const dist = Math.hypot(this.focusX - (HIGHWAY_X + store.side * 18), this.focusZ - store.z);
+    const stores = HIGHWAY_STORES.filter((s) => s.kind === 'store');
+    const distOf = (store: HighwayStoreDef): number =>
+      Math.hypot(this.focusX - (HIGHWAY_X + store.side * 18), this.focusZ - store.z);
+    const nearest = stores.reduce((a, b) => (distOf(a) <= distOf(b) ? a : b));
+    const nearestDist = distOf(nearest);
+    for (const store of stores) {
+      const dist = distOf(store);
       const loaded = this.storeGlbLoaded.get(store.id);
-      if (dist < 300 && !loaded && !this.storeGlbLoading.has(store.id)) {
+      const shouldLoad = store === nearest && dist < 340;
+      const shouldUnload = loaded && (dist > 460 || (store !== nearest && dist > nearestDist + 30));
+      if (shouldLoad && !loaded && !this.storeGlbLoading.has(store.id)) {
         const loader = this.storeGlbLoaders.get(store.id);
         if (!loader) continue;
         this.storeGlbLoading.add(store.id);
         void loader().finally(() => this.storeGlbLoading.delete(store.id));
-      } else if (dist > 430 && loaded) {
+      } else if (shouldUnload && loaded) {
         this.storeGlbGeneration.set(store.id, (this.storeGlbGeneration.get(store.id) ?? 0) + 1);
         loaded.parent?.remove(loaded);
         this.disposeStoreGlb(loaded);
         this.storeGlbLoaded.delete(store.id);
         if (store.id === 'familymart') this.familyMartModelMeshes = 0;
         else this.sevenModelMeshes = 0;
-      } else if (dist > 430 && this.storeGlbLoading.has(store.id)) {
+      } else if (!shouldLoad && this.storeGlbLoading.has(store.id) && dist > 460) {
         // 載入中就離開：作廢這次結果，載完立即釋放不掛進場景。
         this.storeGlbGeneration.set(store.id, (this.storeGlbGeneration.get(store.id) ?? 0) + 1);
       }
@@ -6247,15 +6272,21 @@ export class JourneySystem {
 
   public update(dt: number): void {
     this.elapsed += dt;
+    // 商店 GLB 載入失敗／被作廢時定期重試，不依賴玩家移動觸發；
+    // 已載入或載入中時 updateStoreGlbLifecycle 本身是 no-op。
+    if (this.elapsed >= this.storeGlbRetryAt) {
+      this.storeGlbRetryAt = this.elapsed + 2;
+      this.updateStoreGlbLifecycle();
+    }
     this.shoreTime.value = this.elapsed; // 公路海面泡沫／波紋推進
-    // 客廳電視靜音循環：約 10fps 把影片畫格畫到電視貼圖（面板開著時不用）；
-    // 電視本體在畫面中不大，10fps/384x216 足夠且大幅降低貼圖上傳量。
+    // 客廳電視靜音循環：約 8fps 把影片畫格畫到電視貼圖（面板開著時不用）；
+    // 電視本體在畫面中不大，8fps/320x180 足夠且大幅降低貼圖上傳量。
     // 鏡頭沒看向電視（背對／畫面外）或頁面在背景時完全不畫、不上傳，
     // 避免白白佔用 iPad 的解碼後處理與 GPU 上傳（2026-12-21 Mo 仍卡）。
     if (this.isLivingStage() && !this.tvVideoOpen && this.tvVideoEl && !this.tvVideoEl.paused &&
         !document.hidden) {
       this.tvFrameTimer += dt;
-      if (this.tvFrameTimer >= 1 / 10) {
+      if (this.tvFrameTimer >= 1 / 8) {
         this.tvFrameTimer = 0;
         if (this.tvScreenInView()) {
           this.attachTvVideoTexture();

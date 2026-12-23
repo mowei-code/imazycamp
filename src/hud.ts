@@ -272,6 +272,7 @@ export class CampHUD {
     this.callbacks = callbacks;
 
     this.titleEl = document.getElementById('title-screen')!;
+    this.bindTitleMailibao();
     this.uiRootEl = document.getElementById('ui-root')!;
     this.reticleEl = document.getElementById('reticle')!;
     this.promptEl = document.getElementById('prompt-banner')!;
@@ -546,6 +547,38 @@ export class CampHUD {
 
   public isPauseMenuOpen(): boolean {
     return this.pauseOpen;
+  }
+
+  // 首頁麥力寶互動（2026-12-22 Mo 批准設計圖）：靜態圖取代影片，
+  // 點麥力寶輪流打招呼、標題五字跟著彈跳；只切 class，不跑計時迴圈、不卡。
+  private bindTitleMailibao(): void {
+    const btn = document.getElementById('btn-title-mailibao') as HTMLButtonElement | null;
+    const bubble = document.getElementById('title-mailibao-bubble');
+    const heading = this.titleEl.querySelector<HTMLElement>('.title-heading');
+    if (!btn || !bubble) return;
+    const lines = [
+      '嗨！我是麥力寶，一起去露營吧！',
+      '點「開始旅程」，我們先回客廳選目的地！',
+      '薄荷綠露營車準備好了，出發！',
+    ];
+    let idx = 0;
+    let hideTimer: number | null = null;
+    btn.addEventListener('click', () => {
+      bubble.textContent = lines[idx % lines.length];
+      idx++;
+      btn.classList.add('show-bubble');
+      btn.classList.remove('cheer');
+      heading?.classList.remove('cheer');
+      void btn.offsetWidth;
+      btn.classList.add('cheer');
+      heading?.classList.add('cheer');
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        btn.classList.remove('show-bubble', 'cheer');
+        heading?.classList.remove('cheer');
+        hideTimer = null;
+      }, 3200);
+    });
   }
 
   public showGameplay(): void {

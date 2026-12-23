@@ -133,6 +133,9 @@ export interface CarPlayOverlayState {
     available: number;
     charging: boolean;
   } | null;
+  /** 待繳停車費（Mo 2026-12-23）：任何繳費都顯示在 CarPlay，
+   *  點「自動支付」即繳清開閘；無待繳為 null。 */
+  parkingPayment: { id: string; name: string; amount: number } | null;
   autopilot: AutopilotOverlayState;
 }
 
@@ -191,6 +194,8 @@ export interface CarPlayOverlayCallbacks {
   onAutopilotContinue: () => void;
   onAutopilotCancel: () => void;
   onAutoPark: (stallId: string) => void;
+  /** CarPlay 自動支付停車費（五座智慧停車場統一）。 */
+  onPayParking: () => void;
   onClose: () => void;
   onPowerOff: () => void;
   /** 手機遙控器按電源開啟時（不開大面板，只亮車上小螢幕）。 */
@@ -286,6 +291,11 @@ const STYLE = `
 /* 接近自動停車場閃爍提示：固定在 CarPlay 大面板上方，不推擠控制項。 */
 .cp-parking-alert{position:fixed;top:max(12px,env(safe-area-inset-top));left:calc(50% + 72px);transform:translateX(-50%);z-index:95;width:min(700px,calc(94vw - 144px));box-sizing:border-box;display:none;pointer-events:none;text-align:center;border:2.5px solid #fbbf24;border-radius:18px;padding:10px 16px;font-size:clamp(16px,2.6vw,22px);line-height:1.35;font-weight:950;color:#fff7d6;background:rgba(120,72,10,.96);box-shadow:0 14px 42px rgba(0,0,0,.5);animation:cp-parking-flash .9s ease-in-out infinite alternate}
 .cp-parking-alert.show{display:block}
+.cp-paybar{position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:96;width:min(720px,94vw);box-sizing:border-box;display:none;align-items:center;gap:12px;border:2.5px solid #4ade80;border-radius:18px;padding:12px 16px;color:#ecfdf5;background:rgba(6,60,38,.97);box-shadow:0 14px 42px rgba(0,0,0,.55);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+.cp-paybar.show{display:flex}
+.cp-paybar-text{flex:1;font-size:clamp(16px,2.6vw,21px);line-height:1.35;font-weight:950}
+.cp-paybar button{border:0;border-radius:14px;background:#16a34a;color:#fff;padding:14px 20px;font-size:clamp(16px,2.6vw,20px);font-weight:950;cursor:pointer;min-height:56px;white-space:nowrap}
+.cp-paybar button:active{transform:scale(.97)}
 @keyframes cp-parking-flash{from{background:rgba(120,72,10,.96);border-color:#fbbf24;box-shadow:0 0 0 rgba(251,191,36,0)}to{background:rgba(2,105,161,.97);border-color:#7dd3fc;box-shadow:0 0 34px rgba(56,189,248,.85)}}
 /* 遙控器圖碼選單：電源鍵旁「遙控器」，點開跳出圖碼。 */
 .cp-navbtn.remote{background:#0c2a42;color:#bae6fd;border:1.5px solid #38bdf8}
@@ -704,6 +714,7 @@ export class CarPlayOverlayUI {
   private remoteStatusKind: '' | 'ok' | 'err' = '';
   private remoteLastBroadcast = 0;
   private remoteBroadcastTimer = 0;
+  private remoteAutoCloseTimer = 0;
   private remoteSeenCmdIds = new Set<string>();
   /** 使用者手動切換 GitHub 備援 QR（同網域遙控頁手機打不開時）。 */
   private remoteForceGithub = false;
@@ -720,6 +731,10 @@ export class CarPlayOverlayUI {
     this.root.id = 'carplay-overlay';
     this.root.innerHTML = `
       <div class="cp-parking-alert" data-cp="parking-alert" role="status" aria-live="polite"></div>
+      <div class="cp-paybar" data-cp="paybar" role="status" aria-live="polite">
+        <div class="cp-paybar-text" data-cp="paybar-text"></div>
+        <button data-cp="pay-parking">🎫 自動支付</button>
+      </div>
       <div class="cp-panel" role="dialog" aria-label="CarPlay">
         <div class="cp-rail">
           <div class="cp-time" data-cp="time">--:--</div>
@@ -919,7 +934,16 @@ export class CarPlayOverlayUI {
     if (parkingAlert) {
       const text = nearbyParkingText(state.nearbyParking);
       if (parkingAlert.textContent !== text) parkingAlert.textContent = text;
-      parkingAlert.classList.toggle('show', !!text);
+      parkingAlert.classList.toggle('show', !!text && !state.parkingPayment);
+    }
+    const paybar = this.root.querySelector<HTMLElement>('[data-cp="paybar"]');
+    if (paybar) {
+      const pay = state.parkingPayment;
+      paybar.classList.toggle('show', !!pay);
+      const payText = this.root.querySelector<HTMLElement>('[data-cp="paybar-text"]');
+      if (payText && pay) payText.textContent = `🎫 ${pay.name}待繳 NT$${pay.amount} — CarPlay 自動支付，繳完閘門開啟`;
+      const payBtn = this.root.querySelector<HTMLButtonElement>('[data-cp="pay-parking"]');
+      if (payBtn && pay) payBtn.textContent = `🎫 自動支付 NT$${pay.amount}`;
     }
     if (!this.isOpen()) return;
     const set = (key: string, text: string) => {
@@ -1295,7 +1319,26 @@ export class CarPlayOverlayUI {
   }
 
   public closeRemoteModal(): void {
+    window.clearTimeout(this.remoteAutoCloseTimer);
+    this.remoteAutoCloseTimer = 0;
     this.root.querySelector('[data-cp="remote-modal"]')?.classList.remove('open');
+  }
+
+  /**
+   * 連線成功自動關閉 QR 視窗（Mo 2026-12-23）：只在「未連線→已連線」
+   * 的那一刻、且 QR 視窗正開著時觸發；先讓綠色「已連線」狀態停留
+   * 約 0.9 秒看得見，再自動關閉。已連線時使用者自己重開視窗（換圖碼／
+   * 停止遙控／再連一台）不會被自動關掉。
+   */
+  private noteRemoteConnected(wasConnected: boolean): void {
+    if (wasConnected || !this.isRemoteConnected()) return;
+    const modal = this.root.querySelector('[data-cp="remote-modal"]');
+    if (!modal?.classList.contains('open')) return;
+    window.clearTimeout(this.remoteAutoCloseTimer);
+    this.remoteAutoCloseTimer = window.setTimeout(() => {
+      this.remoteAutoCloseTimer = 0;
+      if (this.isRemoteConnected()) this.closeRemoteModal();
+    }, 900);
   }
 
   /** 換一組圖碼：舊房間碼立刻失效，已連線手機會斷開。 */
@@ -1381,6 +1424,7 @@ export class CarPlayOverlayUI {
         }
       });
       peer.on('connection', (conn) => {
+        const wasConnected = this.isRemoteConnected();
         this.remoteConns.add(conn);
         conn.on('data', (data) => this.handleRemoteEnvelope(data as RemoteEnvelope, 'peer', conn));
         conn.on('close', () => { this.remoteConns.delete(conn); this.renderRemoteStatus(); this.updateRemoteRailButton(); });
@@ -1390,6 +1434,7 @@ export class CarPlayOverlayUI {
         this.setRemoteStatus('📱 另一台裝置已連線，可以操控 CarPlay 了！', 'ok');
         this.renderRemoteStatus();
         this.updateRemoteRailButton();
+        this.noteRemoteConnected(wasConnected);
       });
       peer.on('error', (err) => {
         if (this.remotePeer !== peer) return;
@@ -1424,6 +1469,8 @@ export class CarPlayOverlayUI {
   }
 
   private teardownRemoteHost(): void {
+    window.clearTimeout(this.remoteAutoCloseTimer);
+    this.remoteAutoCloseTimer = 0;
     window.clearInterval(this.remoteBroadcastTimer);
     this.remoteBroadcastTimer = 0;
     for (const conn of this.remoteConns) { try { conn.close(); } catch { /* 已斷線 */ } }
@@ -1543,6 +1590,7 @@ export class CarPlayOverlayUI {
   ): void {
     if (!envelope || typeof envelope !== 'object') return;
     if (envelope.kind === 'hello') {
+      const wasConnected = this.isRemoteConnected();
       if (via === 'bc') this.remoteBcClient = true;
       if (via === 'mqtt') this.remoteMqttClient = true;
       if (conn) this.sendRemoteStateTo(conn);
@@ -1559,6 +1607,7 @@ export class CarPlayOverlayUI {
       this.broadcastRemoteState(true);
       this.renderRemoteStatus();
       this.updateRemoteRailButton();
+      this.noteRemoteConnected(wasConnected);
       return;
     }
     if (envelope.kind !== 'command' || !envelope.command) return;
@@ -1567,9 +1616,11 @@ export class CarPlayOverlayUI {
       this.remoteSeenCmdIds.add(envelope.id);
       if (this.remoteSeenCmdIds.size > 200) this.remoteSeenCmdIds.clear();
     }
+    const wasConnected = this.isRemoteConnected();
     const ok = this.executeRemoteCommand(envelope.command);
     if (via === 'bc') this.remoteBcClient = true;
     if (via === 'mqtt') this.remoteMqttClient = true;
+    this.noteRemoteConnected(wasConnected);
     const ack: RemoteEnvelope = { kind: 'ack', id: envelope.id };
     if (conn) { try { conn.send(ack); } catch { /* 連線已斷 */ } }
     else if (via === 'bc' && this.remoteBc) { try { this.remoteBc.postMessage(ack); } catch { /* 通道已關 */ } }
@@ -1624,6 +1675,7 @@ export class CarPlayOverlayUI {
       case 'control-windowtint': cb.onToggleWindowTint(); return true;
       case 'control-wipers': cb.onToggleWipers(); return true;
       case 'control-engine': cb.onToggleEngine(); return true;
+      case 'pay-parking': cb.onPayParking(); return true;
       case 'ap-dest':
         if (cmd.value === 'beach' || cmd.value === 'mountain' || cmd.value === 'home') { cb.onAutopilotDest(cmd.value); return true; }
         return false;
@@ -1687,6 +1739,7 @@ export class CarPlayOverlayUI {
     on('return', () => this.callbacks.onClose());
     on('poweroff', () => this.callbacks.onPowerOff());
     on('remote', () => this.openRemote());
+    on('pay-parking', () => this.callbacks.onPayParking());
     on('remote-close', () => this.closeRemoteModal());
     on('remote-fallback', () => {
       this.remoteForceGithub = !this.remoteForceGithub;
@@ -1775,6 +1828,10 @@ const REMOTE_STYLE = `
 .rm-retry{display:none;width:100%;border:0;border-radius:14px;background:#0284c7;color:#fff;padding:14px;font-size:16px;font-weight:850;cursor:pointer;margin-bottom:12px;min-height:54px}
 .rm-parking-alert{display:none;text-align:center;border:2.5px solid #fbbf24;border-radius:16px;padding:13px 14px;margin-bottom:12px;font-size:18px;line-height:1.45;font-weight:950;color:#fff7d6;background:rgba(120,72,10,.96);animation:rm-parking-flash .9s ease-in-out infinite alternate}
 .rm-parking-alert.show{display:block}
+.rm-paybar{display:none;align-items:center;gap:10px;border:2.5px solid #4ade80;border-radius:16px;padding:12px 14px;margin-bottom:12px;color:#ecfdf5;background:rgba(6,60,38,.97)}
+.rm-paybar.show{display:flex}
+.rm-paybar-text{flex:1;font-size:17px;line-height:1.4;font-weight:950}
+.rm-paybar button{border:0;border-radius:14px;background:#16a34a;color:#fff;padding:14px 16px;font-size:17px;font-weight:950;cursor:pointer;min-height:56px;white-space:nowrap}
 @keyframes rm-parking-flash{from{background:rgba(120,72,10,.96);border-color:#fbbf24;box-shadow:0 0 0 rgba(251,191,36,0)}to{background:rgba(2,105,161,.97);border-color:#7dd3fc;box-shadow:0 0 30px rgba(56,189,248,.85)}}
 .rm-page{display:none}.rm-page.active{display:block}
 /* 開啟圖碼先顯示電源開關畫面，開啟才進 CarPlay 主畫面 */
@@ -1947,6 +2004,10 @@ export function initCarPlayRemoteMode(overrideCode?: string): boolean {
       <div class="rm-status" data-rm="status">正在連回遊戲裡的 CarPlay…</div>
       <button class="rm-retry" data-rm="retry">↻ 重新連線</button>
       <div class="rm-parking-alert" data-rm="parking-alert" role="status" aria-live="polite"></div>
+      <div class="rm-paybar" data-rm="paybar" role="status" aria-live="polite">
+        <div class="rm-paybar-text" data-rm="paybar-text"></div>
+        <button data-rm="pay-parking">🎫 自動支付</button>
+      </div>
       <div class="rm-standby">
         <div class="rm-standby-title">🚐 MAZYLAB CarPlay</div>
         <button class="rm-standby-power" data-rm="standby-power" aria-label="開啟 CarPlay 電源">⏻</button>
@@ -2423,6 +2484,7 @@ class CarPlayRemoteClient {
       this.send({ type: this.state?.autopilot.status === 'paused' ? 'ap-continue' : 'ap-start' });
     });
     this.q('ap-cancel')?.addEventListener('click', () => this.send({ type: 'ap-cancel' }));
+    this.q('pay-parking')?.addEventListener('click', () => this.send({ type: 'pay-parking' }));
     this.q<HTMLButtonElement>('ap-autopark-main')?.addEventListener('click', (e) => {
       const id = (e.currentTarget as HTMLButtonElement).dataset.parkId;
       if (id) this.send({ type: 'ap-autopark', value: id });
@@ -2460,7 +2522,16 @@ class CarPlayRemoteClient {
     if (parkingAlert) {
       const text = nearbyParkingText(s.nearbyParking);
       if (parkingAlert.textContent !== text) parkingAlert.textContent = text;
-      parkingAlert.classList.toggle('show', !!text);
+      parkingAlert.classList.toggle('show', !!text && !s.parkingPayment);
+    }
+    const paybar = this.q('paybar');
+    if (paybar) {
+      const pay = s.parkingPayment;
+      paybar.classList.toggle('show', !!pay);
+      const payText = this.q('paybar-text');
+      if (payText && pay) payText.textContent = `🎫 ${pay.name}待繳 NT$${pay.amount} — 自動支付，繳完閘門開啟`;
+      const payBtn = this.q('pay-parking') as HTMLButtonElement | null;
+      if (payBtn && pay) payBtn.textContent = `🎫 自動支付 NT$${pay.amount}`;
     }
     const standbySub = this.q('standby-sub');
     if (standbySub && !this.entered) {

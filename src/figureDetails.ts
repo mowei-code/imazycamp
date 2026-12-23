@@ -358,10 +358,14 @@ export class RiggedFigure {
     const isWoman = url.includes('hero_woman');
     // 衣物／頭髮的保險色（淡色，與貼圖相乘只會讓顏色更飽和一點；
     // 貼圖若沒上 GPU，靠它保持薄荷／陶土上衣、卡其／牛仔褲、棕髮）。
+    // 亞洲東方人（2026-12-22 Mo：不要白人）：皮膚貼圖本是
+    // skin_young_asian，但舊保險色偏白、頭髮紅棕＋淺棕 emissive
+    // 洗成白人感。改暖黃膚色、黑棕髮、深眉睫，保險色同步，
+    // 貼圖失效時也維持東方人膚色髮色，不變白不變黑。
     const heroTint: Record<string, number> = {
-      Skin: 0xf2c9a4,
-      'Skin details': 0xf2c9a4,
-      Hair: 0xb99f8d,
+      Skin: 0xe9b98d,
+      'Skin details': 0xe9b98d,
+      Hair: 0x2b211b,
       'Resort shirt': isWoman ? 0xf0c4ae : 0xbfe3d6,
       'Fatigue pants': isWoman ? 0xaec6d8 : 0xe8dcc0,
       Belt: 0xa9825f,
@@ -411,7 +415,10 @@ export class RiggedFigure {
                 // 像材質不見。平面保險色只作低強度底色，不蓋貼圖細節。
                 mat.emissive.setHex(heroTint[mat.name]);
                 mat.emissiveMap = null;
-                mat.emissiveIntensity = 0.09;
+                mat.emissiveIntensity = mat.name === 'Hair' ? 0.32 : 0.18; // 夜雨底色下限
+                // 貼圖乘數：膚色暖黃、頭髮壓成黑棕（紅棕髮是白人感主因）
+                if (mat.name === 'Skin' || mat.name === 'Skin details') mat.color.setHex(0xf0c49c);
+                if (mat.name === 'Hair') mat.color.setHex(0x55453a);
                 applyTextureFallback(mat, heroTint[mat.name]);
               } else {
                 mat.color.setHex(heroTint[mat.name]);
@@ -428,12 +435,12 @@ export class RiggedFigure {
                 // 眼睛／牙齒／舌頭／眉毛等小材質同樣解耦保險
                 const smallFallback: Record<string, number> = {
                   Eyes: 0xf5f2ea, Teeth: 0xf2ead8, Tongue: 0xc96a6a,
-                  Mouth: 0x8a4a42, Eyebrows: 0x5a4636, Eyelashes: 0x3a2e26,
+                  Mouth: 0x8a4a42, Eyebrows: 0x2b211a, Eyelashes: 0x1f1a16,
                 };
                 mat.emissive.setHex(smallFallback[mat.name] ?? 0xd8c8b8);
                 mat.emissiveMap = null;
                 applyTextureFallback(mat, smallFallback[mat.name] ?? 0xd8c8b8);
-                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.08);
+                mat.emissiveIntensity = Math.max(mat.emissiveIntensity, 0.16);
                 if (mat.color.getHex() === 0x000000) mat.color.setHex(0xffffff);
               }
             }
@@ -451,6 +458,13 @@ export class RiggedFigure {
         if (!rig.bones.has(canon)) rig.bones.set(canon, bone);
       }
     });
+
+    // 東方臉型微調：頭骨略寬、略扁（圓臉），幅度小不影響帽子／
+    // 墨鏡掛點與脖子接合；動畫只驅動旋轉，scale 不會被覆寫。
+    if (isHero) {
+      const headBone = rig.bones.get('Head');
+      if (headBone) headBone.scale.set(1.05, 0.98, 0.95);
+    }
 
     // 量靜止姿勢：關節位置、世界朝向、肢段長度。
     group.updateMatrixWorld(true);

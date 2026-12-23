@@ -149,6 +149,33 @@ export class CampAudio {
   // 客廳電視聲音各自獨立——場景只決定環境聲是否屬於目前空間。
   private ambientSceneTarget = 0;
   private ambientSceneGain = 0;
+  // 電視讓路（2026-12-22 Mo）：客廳電視開聲時背景音樂（BGM／主題曲／
+  // 電台）自動壓到近乎無聲，不與電視聲重疊；電視靜音／暫停／關閉後
+  // 平滑恢復。只壓音量、不改使用者開關與播放狀態。
+  private tvAudible = false;
+  private tvDuckGain = 1;
+  private tvDuckFrom = 1;
+  private tvDuckStartMs = 0;
+
+  public setTvAudioAudible(audible: boolean): void {
+    if (audible === this.tvAudible) return;
+    this.tvAudible = audible;
+    // 以真實時間淡變（不用遊戲 dt）：iPad 卡頓／低幀率時讓路也不拖延。
+    this.tvDuckFrom = this.currentTvDuckGain();
+    this.tvDuckStartMs = performance.now();
+    this.applyCarPlayMusicVolumes();
+    // 幀率低時也要在淡變結束把最終音量套上，不等下一幀。
+    window.setTimeout(() => this.applyCarPlayMusicVolumes(), audible ? 260 : 610);
+  }
+
+  private currentTvDuckGain(): number {
+    const target = this.tvAudible ? 0.06 : 1;
+    const durationMs = this.tvAudible ? 250 : 600;
+    const t = clamp((performance.now() - this.tvDuckStartMs) / durationMs, 0, 1);
+    const eased = t * t * (3 - 2 * t);
+    this.tvDuckGain = this.tvDuckFrom + (target - this.tvDuckFrom) * eased;
+    return this.tvDuckGain;
+  }
 
   constructor() {
     // 單一音源（2026-12-14 網路收音機/Podcast）：串流開始播就暫停 CarPlay
@@ -787,7 +814,7 @@ export class CampAudio {
     if (this.isThemeTrack() && !this.intendedThemePlaying()) this.refreshThemeClock();
   }
 
-  public getMusicSourceDebug(): { trackIdx: number; themePlaying: boolean; themeVolume: number; bgmVolume: number; oceanVolume: number; elapsedSec: number; bgmPlaying: boolean; oceanPlaying: boolean; howlerState: string; muted: boolean; ambientMuted: boolean; playing: boolean; themeNodeTimeSec: number | null; themeNodePaused: boolean | null; themeNodeReadyState: number | null; themeNodeSeeking: boolean | null; themeClockRunning: boolean; themePendingSeekSec: number | null } {
+  public getMusicSourceDebug(): { trackIdx: number; themePlaying: boolean; themeVolume: number; bgmVolume: number; oceanVolume: number; elapsedSec: number; bgmPlaying: boolean; oceanPlaying: boolean; howlerState: string; muted: boolean; ambientMuted: boolean; playing: boolean; themeNodeTimeSec: number | null; themeNodePaused: boolean | null; themeNodeReadyState: number | null; themeNodeSeeking: boolean | null; themeClockRunning: boolean; themePendingSeekSec: number | null; tvAudible: boolean; tvDuckGain: number } {
     if (this.isThemeTrack()) this.refreshThemeClock();
     const th = this.isThemeTrack() ? this.themeHowls[this.carplayTrackIdx] : null;
     const node = this.isThemeTrack() ? this.themeNodeState(this.carplayTrackIdx)?.sample ?? null : null;
@@ -810,6 +837,8 @@ export class CampAudio {
       themeNodeSeeking: node ? node.seeking : null,
       themeClockRunning: this.themeClock.running,
       themePendingSeekSec: this.themeClock.pendingTargetSec,
+      tvAudible: this.tvAudible,
+      tvDuckGain: Number(this.currentTvDuckGain().toFixed(3)),
     };
   }
 
@@ -953,6 +982,8 @@ export class CampAudio {
   }
 
   private applyCarPlayMusicVolumes(duckFactor = 1): void {
+    duckFactor *= this.currentTvDuckGain(); // 電視出聲時背景音樂讓路（見 setTvAudioAudible）
+    radioPlayer.setDuckFactor(this.tvDuckGain);
     const base = this.musicMuted || !this.carplayPlaying ? 0 : this.carplayVolume;
     const mix = CampAudio.CARPLAY_MIX[this.carplayTrackIdx];
     const modeBgm = this.carplayMode === 'ocean' ? 0.25 : this.carplayMode === 'light' ? 1.1 : 0.9;
@@ -1049,6 +1080,7 @@ export class CampAudio {
     if (Math.abs(this.ambientSceneTarget - this.ambientSceneGain) < 0.001) {
       this.ambientSceneGain = this.ambientSceneTarget;
     }
+    // 電視讓路以真實時間淡變（currentTvDuckGain），每幀在此刷新套用。
     this.lastDistToOcean = Math.max(0, distToOcean);
 
     // Smooth perceptual distance attenuation from shoreline (0m) -> upper beach (~20m) -> road (~35m) -> deep forest (~85m)

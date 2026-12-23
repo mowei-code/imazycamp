@@ -208,6 +208,7 @@ class RadioPlayer {
   private audio: HTMLAudioElement | null = null;
   private listeners = new Set<Listener>();
   private retries = 0;
+  private duckFactor = 1; // 電視開聲時由 audio.ts 壓低，不改使用者音量設定
   private lastTimeNotify = 0;
   private feedCache = new Map<string, Promise<PodcastEpisode[] | null>>();
 
@@ -242,7 +243,7 @@ class RadioPlayer {
     if (this.audio) return this.audio;
     const a = new Audio();
     a.preload = 'auto';
-    a.volume = this.state.volume;
+    a.volume = this.state.volume * this.duckFactor;
     a.muted = this.state.muted;
     a.addEventListener('playing', () => {
       this.retries = 0;
@@ -440,8 +441,16 @@ class RadioPlayer {
 
   public setVolume(volume: number): void {
     this.state.volume = Math.max(0, Math.min(1, volume));
-    if (this.audio) this.audio.volume = this.state.volume;
+    if (this.audio) this.audio.volume = this.state.volume * this.duckFactor;
     this.notify();
+  }
+
+  /** 電視讓路壓低係數（0..1）：只影響實際輸出，不改使用者音量。 */
+  public setDuckFactor(factor: number): void {
+    const next = Math.max(0, Math.min(1, factor));
+    if (Math.abs(next - this.duckFactor) < 0.001) return;
+    this.duckFactor = next;
+    if (this.audio) this.audio.volume = this.state.volume * this.duckFactor;
   }
 
   public setMuted(muted: boolean): void {

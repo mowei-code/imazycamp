@@ -5,10 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="pillowfort:mobile-ready">
   <title>我要趣露營</title>
-  <!-- 客廳首屏關鍵資源先下載（主角模型＋電視影片），減少進客廳延遲 -->
+  <!-- 客廳首屏關鍵資源先下載（主角模型）；電視影片不在首頁預載，避免和首頁影片搶頻寬／解碼器 -->
   <link rel="preload" href="assets/models/hero_woman.glb" as="fetch" type="model/gltf-binary" crossorigin="anonymous">
   <link rel="preload" href="assets/models/hero_man.glb" as="fetch" type="model/gltf-binary" crossorigin="anonymous">
-  <link rel="preload" href="assets/video/intro-mailibao.mp4" as="video" type="video/mp4">
   <script>
     // 另一台裝置開啟 CarPlay 遙控頁：網址帶頁面參數時，在遊戲
     // bundle 載入前就先蓋住主頁，避免閃爍主頁；bundle 會接手顯示遙控頁。
@@ -72,8 +71,8 @@
     }
 
     html, body {
-      width: 100vw;
-      height: 100dvh;
+      width: 100%;
+      height: 100%;
       overflow: hidden;
       overscroll-behavior: none;
       touch-action: none;
@@ -86,8 +85,10 @@
 
     #game-canvas {
       display: block;
-      width: 100vw;
-      height: 100dvh;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
       touch-action: none;
     }
 
@@ -112,7 +113,9 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at 50% 45%, rgba(24, 16, 12, 0.18) 0%, rgba(18, 12, 9, 0.62) 100%);
+      overflow: hidden;
+      isolation: isolate;
+      background: #8fd8e8 url('assets/textures/title-home.webp') 58% center / cover no-repeat;
       pointer-events: auto;
       /* 主頁拖曳轉視角用：手指／滑鼠手勢只走 JS，不讓瀏覽器接管 */
       touch-action: none;
@@ -121,6 +124,88 @@
       text-align: center;
     }
 
+    /* 首頁靜態設計圖（2026-12-22 Mo 批准）：海岸卡通圖取代卡頓影片，
+       1600×900 WebP 約 222KB，無解碼器負擔；麥力寶互動只用 transform/opacity。 */
+    .title-mailibao {
+      position: absolute;
+      right: 5.5%;
+      bottom: 3.5%;
+      z-index: 3;
+      width: min(23vw, 320px);
+      height: min(43vh, 430px);
+      min-width: 150px;
+      min-height: 220px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .title-mailibao:focus-visible { outline: 3px solid #fff; outline-offset: 4px; border-radius: 28px; }
+    .title-mailibao-bubble {
+      position: absolute;
+      right: 62%;
+      bottom: 78%;
+      width: max-content;
+      max-width: min(300px, 58vw);
+      padding: 10px 14px;
+      border-radius: 18px 18px 4px 18px;
+      background: rgba(255,255,255,0.92);
+      color: #14566b;
+      font-family: var(--font-ui);
+      font-size: clamp(14px, 1.7vw, 18px);
+      font-weight: 800;
+      line-height: 1.45;
+      text-align: left;
+      box-shadow: 0 10px 28px rgba(7,74,99,0.28);
+      opacity: 0;
+      transform: translateY(10px) scale(0.9);
+      transform-origin: bottom right;
+      transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.34,1.56,0.64,1);
+      pointer-events: none;
+    }
+    .title-mailibao.show-bubble .title-mailibao-bubble { opacity: 1; transform: translateY(0) scale(1); }
+    .title-mailibao-sparkle {
+      position: absolute;
+      color: #fff;
+      font-size: 24px;
+      text-shadow: 0 2px 8px rgba(7,120,150,0.65);
+      opacity: 0;
+      pointer-events: none;
+    }
+    .title-mailibao-sparkle.s1 { left: 8%; top: 18%; }
+    .title-mailibao-sparkle.s2 { right: 4%; top: 8%; font-size: 18px; }
+    .title-mailibao-sparkle.s3 { left: 24%; top: 2%; font-size: 16px; }
+    .title-mailibao.cheer .title-mailibao-sparkle { animation: title-mailibao-sparkle 0.85s ease-out both; }
+    .title-mailibao.cheer .s2 { animation-delay: 0.1s; }
+    .title-mailibao.cheer .s3 { animation-delay: 0.2s; }
+    @keyframes title-mailibao-sparkle {
+      0% { opacity: 0; transform: translateY(12px) scale(0.5) rotate(0deg); }
+      35% { opacity: 1; }
+      100% { opacity: 0; transform: translateY(-34px) scale(1.25) rotate(24deg); }
+    }
+    @media (max-aspect-ratio: 4/3) {
+      #title-screen { background-position: 66% center; }
+      .title-mailibao { right: 2%; width: 30vw; }
+    }
+    @media (max-aspect-ratio: 3/4) {
+      #title-screen { background-position: 72% center; }
+      .title-mailibao { right: 0; bottom: 2%; width: 48vw; height: 38vh; }
+      .title-mailibao-bubble { right: 48%; }
+    }
+    #title-screen::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(7, 105, 140, 0.20) 0%, rgba(7, 105, 140, 0.02) 38%, rgba(7, 105, 140, 0.10) 100%);
+    }
+    #title-screen > :not(.title-mailibao) {
+      position: relative;
+      z-index: 2;
+    }
     #title-screen.hidden {
       display: none;
       opacity: 0;
@@ -137,7 +222,7 @@
       display: inline-block;
       padding: 5px 16px;
       border-radius: 999px;
-      background: rgba(28, 20, 14, 0.65);
+      background: rgba(7, 74, 99, 0.42);
       border: 1px solid var(--wood-border);
       color: var(--amber-glow);
       font-size: clamp(12px, 1.5vw, 14px);
@@ -169,6 +254,9 @@
     .title-char {
       display: inline-block;
       transform: rotate(var(--tilt, 0deg));
+      /* 回復原來跳動版（Mo 2026-12-23）：奶油白實心字＋陶土橘硬陰影，
+         「趣」字琥珀黃強調；五字彈跳進場後持續輕跳（pop＋bob）。
+         實心填色、無描邊，不是空心雙輪廓。 */
       text-shadow: 0 4px 0 #9a4a28, 0 16px 32px rgba(0, 0, 0, 0.5);
       animation:
         title-char-pop 0.65s cubic-bezier(0.34, 1.56, 0.64, 1) both,
@@ -178,6 +266,10 @@
 
     .title-char.accent {
       color: var(--amber);
+    }
+    .title-heading.cheer .title-char {
+      animation: title-char-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+      animation-delay: calc(var(--i, 0) * 0.07s);
     }
 
     @keyframes title-char-pop {
@@ -327,7 +419,9 @@
       .title-badge,
       .title-char,
       .btn-start-row,
-      .title-desc-q {
+      .title-desc-q,
+      .title-mailibao.cheer .title-mailibao-sparkle,
+      .title-heading.cheer .title-char {
         animation: none;
       }
       /* 減少動態時說明不逐行動畫，改成靜態完整顯示 */
@@ -3740,9 +3834,11 @@
     #toast-msg { top: 126px; }
     body.journey-living-clean #prompt-banner { top: 72px; }
     body.journey-living-clean #toast-msg { top: 126px; }
-    /* 客廳：目錄收起，但視角切換保留（第三人稱不可再弄丟） */
+    /* 客廳：目錄收起，但視角切換保留（第三人稱不可再弄丟）；
+       背景音樂／背景聲兩個開關一進客廳就要能開關（2026-12-22 Mo：
+       不要等進到遊戲才出現），與功能鍵一起保留，其餘仍收起。 */
     body.journey-living-clean .hud-edge-controls { display: flex !important; }
-    body.journey-living-clean .hud-edge-controls > button:not(#btn-func-toggle) { display: none !important; }
+    body.journey-living-clean .hud-edge-controls > button:not(#btn-func-toggle):not(#btn-audio-carplay):not(#btn-audio) { display: none !important; }
     body.journey-living-clean #hud-info-panel { display: none !important; }
     /* 猴子全屏：只留搖桿、操作即時訊息欄、猴子本身 */
     body.hud-hide-all .hud-edge-controls > button:not(#btn-hide-all),
@@ -3800,6 +3896,12 @@
 
   <!-- Title Screen Overlay -->
   <div id="title-screen">
+    <button id="btn-title-mailibao" class="title-mailibao" type="button" aria-label="點麥力寶打招呼">
+      <span class="title-mailibao-bubble" id="title-mailibao-bubble" role="status" aria-live="polite"></span>
+      <span class="title-mailibao-sparkle s1" aria-hidden="true">✦</span>
+      <span class="title-mailibao-sparkle s2" aria-hidden="true">♥</span>
+      <span class="title-mailibao-sparkle s3" aria-hidden="true">✦</span>
+    </button>
     <div class="title-badge">3D 海岸露營車模擬與營地互動</div>
     <h1 class="title-heading" aria-label="我要趣露營"><span class="title-char" style="--i:0; --tilt:-2deg" aria-hidden="true">我</span><span class="title-char" style="--i:1; --tilt:1.5deg" aria-hidden="true">要</span><span class="title-char accent" style="--i:2; --tilt:-1deg" aria-hidden="true">趣</span><span class="title-char" style="--i:3; --tilt:2deg" aria-hidden="true">露</span><span class="title-char" style="--i:4; --tilt:-1.5deg" aria-hidden="true">營</span></h1>
     <div id="title-desc-flow" class="title-desc-flow" aria-hidden="true">

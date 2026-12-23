@@ -43,12 +43,20 @@ export function applyTextureFallback(mat: THREE.MeshStandardMaterial, fallbackHe
         '#include <map_fragment>',
         `#include <map_fragment>
 #ifdef USE_MAP
-        if (dot(sampledDiffuseColor.rgb, vec3(0.3333)) < 0.02) diffuseColor.rgb = uFallbackColor;
+        {
+          float sampledLuma = dot(sampledDiffuseColor.rgb, vec3(0.3333));
+          // iPad 貼圖上傳失敗不一定是純黑，也可能是近黑／暗灰；
+          // 門檻太低（舊 0.02）會漏掉，整片商品看起來像材質消失。
+          // 近黑直接換已知底色，暗部再墊一層底色下限，正常貼圖
+          // 的亮部與標籤細節不受影響。
+          if (sampledLuma < 0.045) diffuseColor.rgb = uFallbackColor;
+          else diffuseColor.rgb = max(diffuseColor.rgb, uFallbackColor * 0.22);
+        }
 #endif`,
       );
   };
   const prevKey = mat.customProgramCacheKey?.bind(mat);
-  mat.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|texture-fallback-v2`;
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey() : ''}|texture-fallback-v3`;
 }
 
 export interface ImportedMaterialOptions {
@@ -88,7 +96,9 @@ export function normalizeImportedMaterial(
     else if (mat.color.getHex() === 0x000000) mat.color.setHex(0xffffff);
     mat.emissive = new THREE.Color(fallbackHex);
     mat.emissiveMap = null;
-    mat.emissiveIntensity = options.emissiveIntensity ?? (isGlass ? 0.02 : 0.07);
+    // 0.07 在夜雨／室內燈被燈光預算切掉時太暗，商品像材質消失；
+    // 0.16 是底色下限而非洗白（白霧版是 0.34＋過曝疊加）。
+    mat.emissiveIntensity = options.emissiveIntensity ?? (isGlass ? 0.02 : 0.16);
     if (!isGlass) applyTextureFallback(mat, fallbackHex);
   } else {
     if (mat.color.getHex() === 0x000000 && !/black|rubber|tire|tyre/i.test(name)) {
@@ -96,7 +106,7 @@ export function normalizeImportedMaterial(
     }
     mat.emissive = new THREE.Color(fallbackHex);
     mat.emissiveMap = null;
-    mat.emissiveIntensity = Math.max(mat.emissiveIntensity || 0, options.emissiveIntensity ?? 0.07);
+    mat.emissiveIntensity = Math.max(mat.emissiveIntensity || 0, options.emissiveIntensity ?? 0.16);
   }
   mat.envMapIntensity = Math.min(mat.envMapIntensity ?? 0.35, 0.4);
   mat.needsUpdate = true;

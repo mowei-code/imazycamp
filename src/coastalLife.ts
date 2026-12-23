@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Obstacle } from './types';
 import { getRoadCenterZ, getShoreZ, getTerrainHeight } from './terrain';
 
@@ -574,13 +575,16 @@ export class CoastalLifeSystem {
     }
     for (const car of this.traffic) car.speed = car.cruise;
     const n = this.traffic.length;
-    const capsuleGeo = new THREE.CapsuleGeometry(0.5, 1, 4, 12);
+    // 實心圓角箱體（2026-12-22 Mo：每輛車破一個大洞）：舊版膠囊
+    // 車身頂部與膠囊座艙底部之間有一道透空縫，側面看像破洞。
+    // 改圓角箱體且座艙下緣壓進車身腰線以下重疊，整車無透空。
+    const roundedGeo = new RoundedBoxGeometry(1, 1, 1, 3, 0.16);
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     const cylinderGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
-    const trafficBody = new PartBatch(capsuleGeo, n, 0.34, 0.18, 0.05);
-    const trafficCabin = new PartBatch(capsuleGeo, n, 0.16, 0.08, 0.04);
-    const trafficRoof = new PartBatch(capsuleGeo, n, 0.34, 0.18, 0.05);
-    const trafficTrim = new PartBatch(boxGeo, n * 12, 0.55, 0.08, 0.03);
+    const trafficBody = new PartBatch(roundedGeo, n, 0.34, 0.18, 0.05);
+    const trafficCabin = new PartBatch(roundedGeo, n, 0.16, 0.08, 0.04);
+    const trafficRoof = new PartBatch(roundedGeo, n, 0.34, 0.18, 0.05);
+    const trafficTrim = new PartBatch(boxGeo, n * 20, 0.55, 0.08, 0.03);
     const trafficWheel = new PartBatch(cylinderGeo, n * 4, 0.92, 0, 0.02);
     const trafficHub = new PartBatch(cylinderGeo, n * 4, 0.32, 0.55, 0.05);
     const trafficSpoke = new PartBatch(boxGeo, n * 12, 0.32, 0.55, 0.05);
@@ -675,15 +679,19 @@ export class CoastalLifeSystem {
     this.traffic.forEach((car, i) => {
       const dir = car.dir;
       const groundY = 2.0;
-      const bodyY = groundY + (car.kind === 'suv' ? 0.62 : 0.54);
       const cabinLen = car.kind === 'suv' ? car.length * 0.58 : car.kind === 'hatch' ? car.length * 0.52 : car.length * 0.46;
       const cabinZ = car.z - dir * (car.kind === 'sedan' ? 0.22 : 0.05);
       const cabinY = groundY + car.height - 0.27;
-      body.set(i, partMatrix(car.laneX, bodyY, car.z, 0, 0, 0, 0, Math.PI / 2, 0, 0, car.width, car.length / 2, car.kind === 'suv' ? 0.72 : 0.62));
+      // 實心車身：下半身圓角箱體頂到腰線（約 0.95m），座艙玻璃
+      // 下緣壓到腰線以下 0.12m 重疊，側面不再有透空破洞。
+      const bodyH = car.kind === 'suv' ? 0.78 : 0.68;
+      body.set(i, partMatrix(car.laneX, groundY + 0.24 + bodyH / 2, car.z, 0, 0, 0, 0, 0, 0, 0, car.width, bodyH, car.length * 0.97));
       body.setColor(i, car.color);
-      cabin.set(i, partMatrix(car.laneX, cabinY, cabinZ, 0, 0, 0, 0, Math.PI / 2, 0, 0, car.width * 0.88, cabinLen / 2, 0.5));
+      const cabinH = car.height - bodyH;
+      const cabinCenterY = groundY + car.height - cabinH / 2 - 0.04;
+      cabin.set(i, partMatrix(car.laneX, cabinCenterY, cabinZ, 0, 0, 0, 0, 0, 0, 0, car.width * 0.88, cabinH, cabinLen));
       cabin.setColor(i, '#20313f');
-      roof.set(i, partMatrix(car.laneX, groundY + car.height - 0.03, cabinZ, 0, 0, 0, 0, Math.PI / 2, 0, 0, car.width * 0.82, cabinLen * 0.4, 0.1));
+      roof.set(i, partMatrix(car.laneX, groundY + car.height - 0.02, cabinZ, 0, 0, 0, 0, 0, 0, 0, car.width * 0.84, 0.09, cabinLen * 0.92));
       roof.setColor(i, car.color);
       const frontZ = car.z + dir * (car.length / 2 - 0.03);
       const rearZ = car.z - dir * (car.length / 2 - 0.03);
@@ -700,10 +708,20 @@ export class CoastalLifeSystem {
         [car.laneX - car.width / 2 - 0.015, groundY + 0.78, car.z - dir * 0.55, 0.035, 0.055, 0.34, '#20262d'],
         [car.laneX + car.width / 2 + 0.015, groundY + 0.78, car.z - dir * 0.55, 0.035, 0.055, 0.34, '#20262d'],
         [car.laneX, groundY + 0.24, car.z, car.width * 0.9, 0.16, car.length * 0.82, '#20262d'],
+        // A/B/C 柱（車身色）＋腰線飾條：座艙玻璃被柱子框住，
+        // 不再是一塊浮在車身上的深色膠囊。
+        [car.laneX - car.width * 0.44, cabinCenterY, cabinZ + dir * cabinLen * 0.46, 0.07, cabinH, 0.09, car.color],
+        [car.laneX + car.width * 0.44, cabinCenterY, cabinZ + dir * cabinLen * 0.46, 0.07, cabinH, 0.09, car.color],
+        [car.laneX - car.width * 0.44, cabinCenterY, cabinZ - dir * cabinLen * 0.46, 0.07, cabinH, 0.09, car.color],
+        [car.laneX + car.width * 0.44, cabinCenterY, cabinZ - dir * cabinLen * 0.46, 0.07, cabinH, 0.09, car.color],
+        [car.laneX - car.width * 0.445, cabinCenterY, cabinZ, 0.05, cabinH * 0.92, 0.07, '#20262d'],
+        [car.laneX + car.width * 0.445, cabinCenterY, cabinZ, 0.05, cabinH * 0.92, 0.07, '#20262d'],
+        [car.laneX - car.width / 2 - 0.01, groundY + 0.92, car.z, 0.03, 0.05, car.length * 0.9, '#20262d'],
+        [car.laneX + car.width / 2 + 0.01, groundY + 0.92, car.z, 0.03, 0.05, car.length * 0.9, '#20262d'],
       ];
       trimParts.forEach(([x, y, z, sx, sy, sz, color], ti) => {
-        trim.set(i * 12 + ti, partMatrix(x, y, z, 0, 0, 0, 0, 0, 0, 0, sx, sy, sz));
-        trim.setColor(i * 12 + ti, color);
+        trim.set(i * 20 + ti, partMatrix(x, y, z, 0, 0, 0, 0, 0, 0, 0, sx, sy, sz));
+        trim.setColor(i * 20 + ti, color);
       });
       const wheelR = car.kind === 'suv' ? 0.39 : 0.34;
       const wheelY = groundY + wheelR;
@@ -714,7 +732,7 @@ export class CoastalLifeSystem {
         wheel.setColor(i * 4 + wi, '#171a1e');
         hub.set(i * 4 + wi, partMatrix(wx + side * 0.015, wheelY, wz, 0, 0, 0, 0, 0, 0, Math.PI / 2, wheelR * 1.08, 0.27, wheelR * 1.08));
         hub.setColor(i * 4 + wi, '#c8ced6');
-        arch.set(i * 4 + wi, partMatrix(car.laneX + side * (car.width / 2 + 0.012), wheelY + 0.02, wz, 0, 0, 0, 0, 0, Math.PI / 2, 0, wheelR * 2.25, wheelR * 2.25, wheelR * 2.25));
+        arch.set(i * 4 + wi, partMatrix(car.laneX + side * (car.width / 2 + 0.012), wheelY + 0.02, wz, 0, 0, 0, 0, 0, Math.PI / 2, 0, wheelR * 2.25, wheelR * 2.25, wheelR * 2.25)); // ry=π/2：半環落在 YZ 車側面
         arch.setColor(i * 4 + wi, '#20262d');
         for (let si = 0; si < 3; si++) {
           spoke.set(i * 12 + wi * 3 + si, partMatrix(
@@ -742,7 +760,7 @@ export class CoastalLifeSystem {
   }
 
   private updateTraffic(dt: number, context?: {
-    vanX: number; vanZ: number; vanVelZ: number;
+    vanX: number; vanZ: number; vanVelZ: number; vanYaw?: number;
     personX: number; personZ: number; personActive: boolean;
   }): void {
     if (!this.traffic.length || dt <= 0) return;
@@ -753,7 +771,7 @@ export class CoastalLifeSystem {
       const targets = this.traffic.map((car) => {
         let target = car.cruise;
         const consider = (gap: number, leaderSpeed: number) => {
-          if (gap < 26) target = Math.min(target, Math.max(0, leaderSpeed + Math.max(0, gap - 7) * 0.62));
+          if (gap < 36) target = Math.min(target, Math.max(0, leaderSpeed + Math.max(0, gap - 7) * 0.55));
           if (gap < 7) target = Math.min(target, Math.max(0, leaderSpeed * 0.65));
           if (gap < 4.4) target = 0;
         };
@@ -763,11 +781,16 @@ export class CoastalLifeSystem {
           if (gap > -2) consider(gap, other.speed);
         }
         if (context) {
-          if (Math.abs(context.vanX - car.laneX) < 2.45) {
-            const gap = car.dir * (context.vanZ - car.z) - (car.length / 2 + 2.85);
+          // 露營車轉彎／斜切車道時依車身姿態算實際佔據範圍，
+          // 交通車提早煞停避讓，不穿過車角（Mo 2026-12-23）。
+          const vy = context.vanYaw ?? 0;
+          const vanHalfX = Math.abs(Math.sin(vy)) * 2.85 + Math.abs(Math.cos(vy)) * 1.05;
+          const vanHalfZ = Math.abs(Math.cos(vy)) * 2.85 + Math.abs(Math.sin(vy)) * 1.05;
+          if (Math.abs(context.vanX - car.laneX) < car.width / 2 + vanHalfX + 0.3) {
+            const gap = car.dir * (context.vanZ - car.z) - (car.length / 2 + vanHalfZ);
             if (gap > -3) consider(gap, Math.max(0, car.dir * context.vanVelZ));
           }
-          if (context.personActive && Math.abs(context.personX - car.laneX) < 1.65) {
+          if (context.personActive && Math.abs(context.personX - car.laneX) < car.width / 2 + 0.55) {
             const gap = car.dir * (context.personZ - car.z) - (car.length / 2 + 0.5);
             if (gap > -2) consider(gap, 0);
           }
@@ -778,7 +801,7 @@ export class CoastalLifeSystem {
         const target = targets[i];
         car.braking = target < car.speed - 0.25;
         if (car.speed < target) car.speed = Math.min(target, car.speed + 2.3 * h);
-        else car.speed = Math.max(target, car.speed - 7.5 * h);
+        else car.speed = Math.max(target, car.speed - 8.5 * h);
         let nextZ = car.z + car.dir * car.speed * h;
         // 硬性防穿透：跟車／玩家／行人前方保留最小間隙，煞停不重疊。
         const clampAhead = (obstacleZ: number, half: number, leaderSpeed: number) => {
@@ -796,10 +819,15 @@ export class CoastalLifeSystem {
             clampAhead(other.z, other.length / 2, other.speed);
           }
         }
-        if (context && Math.abs(context.vanX - car.laneX) < 2.45) {
-          clampAhead(context.vanZ, 2.85, Math.max(0, car.dir * context.vanVelZ));
+        if (context) {
+          const vy = context.vanYaw ?? 0;
+          const vanHalfX = Math.abs(Math.sin(vy)) * 2.85 + Math.abs(Math.cos(vy)) * 1.05;
+          const vanHalfZ = Math.abs(Math.cos(vy)) * 2.85 + Math.abs(Math.sin(vy)) * 1.05;
+          if (Math.abs(context.vanX - car.laneX) < car.width / 2 + vanHalfX + 0.3) {
+            clampAhead(context.vanZ, vanHalfZ, Math.max(0, car.dir * context.vanVelZ));
+          }
         }
-        if (context?.personActive && Math.abs(context.personX - car.laneX) < 1.65) {
+        if (context?.personActive && Math.abs(context.personX - car.laneX) < car.width / 2 + 0.55) {
           clampAhead(context.personZ, 0.5, 0);
         }
         car.z = nextZ;
@@ -808,7 +836,7 @@ export class CoastalLifeSystem {
         if (car.z < -1452 || car.z > -84) {
           const spawnZ = car.dir < 0 ? -84 : -1452;
           const clear = this.traffic.every((other) => other === car || other.dir !== car.dir || Math.abs(other.z - spawnZ) > 38)
-            && (!context || Math.hypot(context.vanX - car.laneX, context.vanZ - spawnZ) > 34);
+            && (!context || (Math.hypot(context.vanX - car.laneX, context.vanZ - spawnZ) > 34 && (!context.personActive || Math.hypot(context.personX - car.laneX, context.personZ - spawnZ) > 34)));
           if (clear) {
             car.z = spawnZ;
             car.speed = Math.min(car.cruise, 8);
@@ -847,7 +875,7 @@ export class CoastalLifeSystem {
   }
 
   update(dt: number, elapsed: number, context?: {
-    vanX: number; vanZ: number; vanVelZ: number;
+    vanX: number; vanZ: number; vanVelZ: number; vanYaw?: number;
     personX: number; personZ: number; personActive: boolean;
   }): void {
     this.elapsed = elapsed;

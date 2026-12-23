@@ -54,7 +54,14 @@ function toTouchLabel(label: string): string {
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const coarsePointerEarly = window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  // iPad 關 MSAA（2026-12-22 Mo 商店／人物材質又不見，核心處理）：
+  // MSAA framebuffer＋1.5 倍像素比＋全場貼圖同時佔 tile GPU 記憶體，
+  // 是貼圖被驅逐／上傳失敗的壓力來源；關 MSAA、像素比封頂 1.25
+  // 把記憶體還給貼圖，DOM 介面不受影響，3D 畫面只略少一點邊緣平滑。
+  const renderer = new THREE.WebGLRenderer({
+    canvas, antialias: !coarsePointerEarly, powerPreference: 'high-performance',
+  });
   // 動態解析度（2026-12-16 效能優化）：Windows 顯示縮放 150–200% 或
   // 高解析螢幕時 pixelRatio=2 等於渲染 4 倍像素，本機 dev 未壓縮更吃力，
   // 掉幀會連選單點擊都遲鈍。起始維持 min(dpr,2) 畫質，animate 監測
@@ -63,17 +70,52 @@ async function bootstrap(): Promise<void> {
   const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
   // iPad/iPhone 起始就封頂 1.5：DPR2 的 framebuffer＋MSAA 與全場貼圖
   // 同時佔 GPU 記憶體，是材質被驅逐/變色塊的壓力來源；DOM 不受影響。
-  const pixelRatioCap = Math.min(window.devicePixelRatio || 1, coarsePointer ? 1.5 : 2);
+  const pixelRatioCap = Math.min(window.devicePixelRatio || 1, coarsePointer ? 1.25 : 2);
   let pixelRatio = pixelRatioCap;
   let perfFps = 0;
   const lightBudgetStats = { points: 0, spots: 0 };
   renderer.setPixelRatio(pixelRatio);
+  // 畫面比例（2026-12-22 Mo：整個遊戲變形拉長）：一律以 canvas 實際
+  // CSS 盒子量測，不用 innerWidth/innerHeight 猜。iPad 分割畫面、側欄
+  // 開合、旋轉或瀏覽器工具列伸縮時，inner 尺寸與 canvas 顯示盒可能
+  // 不一致；drawing buffer 與 CSS 盒比例不同就會把整個 3D 場景拉伸。
+  // setSize(..., false) 不改 CSS，buffer 永遠跟顯示盒同比例。
+  let camera!: THREE.PerspectiveCamera;
+  let cameraZoom = 1;
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  const applyCameraFov = (): void => {
+    if (!camera || viewportWidth <= 0 || viewportHeight <= 0) return;
+    const aspect = viewportWidth / viewportHeight;
+    // 以 4:3 的水平視角（垂直 62°）為設計基準：更寬的畫面降低垂直
+    // FOV 封頂水平視角，避免邊緣物件被透視拉長；更窄的畫面提高垂直
+    // FOV 補水平視野。縮放（捏合/滾輪）仍在基準上調整。
+    const referenceTan = Math.tan(THREE.MathUtils.degToRad(62 / 2)) * (4 / 3);
+    const baseVerticalFov = THREE.MathUtils.clamp(
+      THREE.MathUtils.radToDeg(2 * Math.atan(referenceTan / aspect)),
+      42,
+      78,
+    );
+    camera.aspect = aspect;
+    camera.fov = THREE.MathUtils.clamp(baseVerticalFov / cameraZoom, 38, 88);
+    camera.updateProjectionMatrix();
+  };
+  const syncViewport = (force = false): void => {
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(1, Math.round(rect.width || canvas.clientWidth || window.visualViewport?.width || window.innerWidth));
+    const height = Math.max(1, Math.round(rect.height || canvas.clientHeight || window.visualViewport?.height || window.innerHeight));
+    if (!force && width === viewportWidth && height === viewportHeight) return;
+    viewportWidth = width;
+    viewportHeight = height;
+    renderer.setSize(width, height, false);
+    applyCameraFov();
+  };
   const applyPixelRatio = (next: number): void => {
     pixelRatio = next;
     renderer.setPixelRatio(next);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    syncViewport(true);
   };
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  syncViewport(true);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.98;
@@ -89,12 +131,13 @@ async function bootstrap(): Promise<void> {
     scene.environmentIntensity = 0.18;
     pmrem.dispose();
   }
-  const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 420);
+  camera = new THREE.PerspectiveCamera(62, Math.max(viewportWidth, 1) / Math.max(viewportHeight, 1), 0.1, 420);
+  applyCameraFov();
   scene.add(camera);
 
   // Build world systems
   const atmosphere = new AtmosphereSystem(scene);
-  if (coarsePointer) atmosphere.sunLight.shadow.mapSize.set(1536, 1536);
+  if (coarsePointer) atmosphere.sunLight.shadow.mapSize.set(1024, 1024);
   const terrain = createTerrain(scene);
   const world = await buildWorldProps(scene);
   const mountain = new MountainSystem(scene, { pineTree: world.models.pineTree, rock: world.models.rock });
@@ -4058,6 +4101,19 @@ async function bootstrap(): Promise<void> {
     return candidates[0] ?? null;
   };
 
+  /** 目前待繳停車費（五座統一）：任何繳費都顯示在 CarPlay 自動支付。 */
+  const currentParkingPayment = (): CarPlayOverlayState['parkingPayment'] => {
+    for (const lot of PAID_PARKING_LOTS) {
+      if (paidFeeDue(lot)) return { id: lot.id, name: lot.shortName, amount: paidTotal(lot) };
+    }
+    if (homeParkFeeDue()) return { id: 'home', name: '家前停車場', amount: HOME_PARK_FEE };
+    return null;
+  };
+  const payCurrentParking = (): boolean => {
+    for (const lot of PAID_PARKING_LOTS) if (payPaidParking(lot)) return true;
+    return payHomeParkingFee();
+  };
+
   const getCarPlayState = (): CarPlayOverlayState => {
     const onHighway = journey.stage === 'highway' || journey.stage === 'returning';
     const nav = navRoute();
@@ -4104,6 +4160,7 @@ async function bootstrap(): Promise<void> {
       vanX: van.x,
       vanZ: van.z,
       nearbyParking: nearbyParkingAlert(),
+      parkingPayment: currentParkingPayment(),
       autopilot: autopilotOverlayState(),
     };
   };
@@ -4171,6 +4228,7 @@ async function bootstrap(): Promise<void> {
       if (startAutoPark(stall)) carplayUI.close();
       else carplayUI.update(getCarPlayState());
     },
+    onPayParking: () => { audio.unlock(); if (payCurrentParking()) carplayUI.update(getCarPlayState()); },
     onClose: () => { carplayUI.close(); audio.playSwitchClick(); },
     onPowerOff: () => {
       carplayUI.close();
@@ -4971,12 +5029,9 @@ async function bootstrap(): Promise<void> {
   // --- 自動辨識電腦 / iPad 觸控操作（開局自動判斷，動態切換，手動按鈕留作備用）---
 
   // 相機縮放（觸控雙指捏合 / 電腦滾輪共用）：調 FOV，各種視角都適用
-  const BASE_FOV = 62;
-  let cameraZoom = 1;
   const setCameraZoom = (zoom: number) => {
     cameraZoom = THREE.MathUtils.clamp(zoom, 0.6, 1.7);
-    camera.fov = THREE.MathUtils.clamp(BASE_FOV / cameraZoom, 42, 88);
-    camera.updateProjectionMatrix();
+    applyCameraFov();
   };
 
   const inputMode = new InputModeManager((mode, source) => {
@@ -6295,12 +6350,17 @@ async function bootstrap(): Promise<void> {
   }
 
   // Resize & WebGL context loss handling
-  const onResize = () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  };
+  // 不只聽 window resize：iPad 分割/側欄/visualViewport 變化不一定觸發
+  // 它，ResizeObserver 直接盯 canvas 顯示盒，盒子一變就同步 buffer 與
+  // aspect，任何場景都不會拉伸（2026-12-22 Mo）。
+  const onResize = () => syncViewport();
   window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => window.setTimeout(onResize, 60));
+  window.visualViewport?.addEventListener('resize', onResize);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(onResize).observe(canvas);
+  }
+  syncViewport(true);
 
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
@@ -6788,7 +6848,7 @@ async function bootstrap(): Promise<void> {
       mountain.update(dt, elapsed, atmosphere.weather, atmosphere.nightFactor);
       scenery.update(dt, elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor);
       coastalLife.update(dt, elapsed, {
-        vanX: van.x, vanZ: van.z, vanVelZ: -Math.cos(van.yaw) * van.speed,
+        vanX: van.x, vanZ: van.z, vanVelZ: -Math.cos(van.yaw) * van.speed, vanYaw: van.yaw,
         personX: state.mode === 'biking' ? bike.x : camping.x,
         personZ: state.mode === 'biking' ? bike.z : camping.z,
         personActive: state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'biking',
@@ -7428,7 +7488,7 @@ async function bootstrap(): Promise<void> {
     mountain.update(dt, elapsed, atmosphere.weather, atmosphere.nightFactor);
     scenery.update(dt, elapsed, atmosphere.sunDir, atmosphere.currentSunColor, atmosphere.currentHorizonColor, atmosphere.nightFactor);
     coastalLife.update(dt, elapsed, {
-        vanX: van.x, vanZ: van.z, vanVelZ: -Math.cos(van.yaw) * van.speed,
+        vanX: van.x, vanZ: van.z, vanVelZ: -Math.cos(van.yaw) * van.speed, vanYaw: van.yaw,
         personX: state.mode === 'biking' ? bike.x : camping.x,
         personZ: state.mode === 'biking' ? bike.z : camping.z,
         personActive: state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'biking',
@@ -7462,6 +7522,8 @@ async function bootstrap(): Promise<void> {
       state.mode === 'cabin' || state.mode === 'tent'
         ? 0
         : 1;
+    // 電視開聲自動讓路（2026-12-22 Mo）：背景音樂不與電視聲重疊。
+    audio.setTvAudioAudible(journey.tvAudioAudible);
     audio.updateAmbient(
       dt,
       state.mode === 'driving',
@@ -8407,15 +8469,23 @@ async function bootstrap(): Promise<void> {
     // 下開車會連「停車下車」「切換視角」都看不到（2026-12-11 補上）。
     // 全域停車格自動感應（Mo）：白點指到空格，上方提示＋右邊情境鍵
     // 出現「自動停入」，點選就自動停正置中；指到有車的格提示換空格。
-    const homeFeePromptActive = homeParkFeeDue() && inHomeParking(van.x, van.z) &&
-      Math.hypot(van.x - 202.4, van.z + 19.4) < 11;
+    // 出場繳費提早出現（Mo 2026-12-23）：五座智慧停車場統一，閘門
+    // 20m 內不管自駕／手動、第一人稱車內／第三人稱外面、轉頭朝哪，
+    // 繳費提示與大按鈕都要出現，不能等碰到閘門才找得到而卡住出不去。
+    // 步行在場外靠近閘門（12m）也出現，可在繳費機旁直接繳。
+    const payPos = state.mode === 'walking' || state.mode === 'sitting'
+      ? { x: camping.x, z: camping.z }
+      : state.mode === 'biking' ? { x: bike.x, z: bike.z } : { x: van.x, z: van.z };
+    const payRange = state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'biking' ? 12 : 20;
+    const homeFeePromptActive = homeParkFeeDue() &&
+      Math.hypot(payPos.x - 202.4, payPos.z + 19.4) < payRange;
     // 收費充電停車場：停在充電格→插槍／拔槍；近閘門未繳→繳費。
     const paidHere = vanPaidStall();
     const paidGateLot = PAID_PARKING_LOTS.find((lot) =>
-      paidFeeDue(lot) && inPaidLot(lot, van.x, van.z, van.y) &&
-      Math.hypot(van.x - lot.gate.x, van.z - lot.gate.z) < 11) ?? null;
-    const paidPromptActive = state.mode === 'driving' && autopilot.status === 'off' &&
-      (!!paidHere || !!paidGateLot);
+      paidFeeDue(lot) &&
+      Math.hypot(payPos.x - lot.gate.x, payPos.z - lot.gate.z) < payRange) ?? null;
+    const paidPromptActive = state.mode === 'driving' &&
+      (!!paidGateLot || (autopilot.status === 'off' && !!paidHere));
     // 駕駛座往回看後艙：這個明確視線意圖優先於一般公路／營地／
     // 自動停車提示；繳費提示仍在下方覆蓋，避免擋住出場繳費。
     const driverRearPromptActive = driverLookingRear();
@@ -8492,12 +8562,33 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    // 出場繳費優先於公路／自動停車提示（旅程駕駛分支會先寫公路提示，
-    // 若只在一般駕駛分支設定，家前閘門前永遠看不到繳費鍵）。
-    if (state.mode === 'driving' && homeFeePromptActive) {
-      promptText = `🎫 出場請先繳停車費 NT$${HOME_PARK_FEE} — 繳費後閘門開啟`;
-      promptAction = () => { payHomeParkingFee(); };
-      if (!touchActions.some((a) => a.id === 'pay_home_parking')) {
+    // 出場繳費最終優先（Mo 2026-12-23）：五座統一，閘門範圍內不管
+    // 自駕／手動、第一人稱車內／第三人稱外面、轉頭朝哪、步行碰到
+    // 閘門前，提示橫條與繳費大按鈕都提早出現，點了就繳、閘桿往上
+    // 開，不會卡在閘口找不到繳費鍵。自駕暫停等繳費時也一樣出現，
+    // 繳完自動續行出場（pay* 內已處理）。
+    if ((state.mode === 'driving' || state.mode === 'passenger' ||
+         state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'biking') &&
+        (homeFeePromptActive || paidGateLot)) {
+      // 去重：只留一顆繳費鍵，永遠排第一。
+      for (let i = touchActions.length - 1; i >= 0; i--) {
+        if (touchActions[i].id === 'pay_home_parking' || touchActions[i].id === 'pay_paid_parking') {
+          touchActions.splice(i, 1);
+        }
+      }
+      if (paidGateLot) {
+        const lot = paidGateLot;
+        promptText = `🎫 ${lot.shortName}出場繳費 NT$${paidTotal(lot)} — 點「繳停車費」，繳完閘門開啟`;
+        promptAction = () => { payPaidParking(lot); };
+        touchActions.unshift({
+          id: 'pay_paid_parking',
+          label: `🎫 繳停車費 NT$${paidTotal(lot)}`,
+          variant: 'primary',
+          onPress: () => { payPaidParking(lot); },
+        });
+      } else {
+        promptText = `🎫 出場繳費 NT$${HOME_PARK_FEE} — 點「繳停車費」，繳完閘門開啟`;
+        promptAction = () => { payHomeParkingFee(); };
         touchActions.unshift({
           id: 'pay_home_parking',
           label: `🎫 繳停車費 NT$${HOME_PARK_FEE}`,
@@ -8614,6 +8705,17 @@ async function bootstrap(): Promise<void> {
   // --- EXPOSE DETERMINISTIC PLAYTEST & DEBUG HANDLE ---
   window.game = {
     state,
+    getViewportInfo: () => ({
+      cssWidth: canvas.clientWidth,
+      cssHeight: canvas.clientHeight,
+      bufferWidth: canvas.width,
+      bufferHeight: canvas.height,
+      aspect: camera.aspect,
+      fov: camera.fov,
+      horizontalFov: THREE.MathUtils.radToDeg(
+        2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect),
+      ),
+    }),
     sim(seconds: number) {
       const steps = Math.max(1, Math.round(seconds * 60));
       const dt = seconds / steps;
@@ -9103,16 +9205,32 @@ async function bootstrap(): Promise<void> {
       spinnerEl.classList.add('hidden');
     }
   }, 200);
+  // 影片優先模式（2026-12-22 Mo：首頁影片與電視放大影片都很卡）：
+  // 首頁影片是不透明全屏背景，背後 3D 世界看不見——暖機 3 幀
+  // （編譯 shader）後完全停模擬/停渲染，把 GPU 與解碼器讓給影片；
+  // 電視放大面板開著時 3D 降到約 12fps，影片本身維持原生幀率。
+  // 開始旅程／關面板後下一幀立即恢復全速，不改任何流程。
+  let tvPanelAccMs = 0;
   const animate = (now: number) => {
     requestAnimationFrame(animate);
     spinnerFrames++;
     spinnerLastAt = now;
     if (spinnerEl && spinnerFrames === 3) spinnerEl.classList.add('hidden');
     monitorPerf(now);
-    applyLightBudget(now);
+    // 每幀先同步顯示盒：ResizeObserver 回呼在主執行緒忙碌時可能延後，
+    // 渲染前再量一次保證這一幀 buffer/aspect 與 CSS 盒同比例，不拉伸。
+    syncViewport();
     timer.update(now);
-    const dt = Math.min(timer.getDelta(), 0.05);
+    const rawDt = timer.getDelta();
     pollHardwareGamepad();
+    if (state.screen === 'title' && spinnerFrames > 3) return;
+    applyLightBudget(now);
+    if (journey.tvVideoOpen) {
+      tvPanelAccMs += rawDt * 1000;
+      if (tvPanelAccMs < 1000 / 12) return;
+      tvPanelAccMs = 0;
+    }
+    const dt = Math.min(rawDt, 0.05);
     if (!paused) {
       stepSimulation(dt);
     }
