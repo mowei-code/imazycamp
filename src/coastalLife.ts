@@ -166,6 +166,18 @@ export class CoastalLifeSystem {
   private surferFoam!: PartBatch;
   private surferWave!: PartBatch;
   private elapsed = 0;
+  // 國際航班（2026-12-23 Mo）：幾分鐘一班客機掠過海岸公路上空，
+  // 起飛爬升／降落下降交替，機場起飛氛圍。程序化平色模型、
+  // 無貼圖、無碰撞、不擋路，簡單不弄錯。
+  private plane = new THREE.Group();
+  private planeGear = new THREE.Group();
+  private planeStripeMats: THREE.MeshStandardMaterial[] = [];
+  private planeLightMats: THREE.MeshBasicMaterial[] = [];
+  private flight = {
+    active: false, t: 0, dur: 12, nextIn: 22, no: 0,
+    from: new THREE.Vector3(), to: new THREE.Vector3(),
+    alt0: 62, alt1: 118, takeoff: true,
+  };
 
   constructor(scene: THREE.Scene) {
     const rng = mulberry32(20261221);
@@ -603,7 +615,147 @@ export class CoastalLifeSystem {
     }
     this.updateTrafficVisuals();
 
+    this.plane = this.buildAirliner();
+    this.plane.visible = false;
+    this.group.add(this.plane);
+
     scene.add(this.group);
+  }
+
+  /** 國際航班客機：機身／機翼／雙引擎／尾翼／窗帶／航行燈／
+   *  起落架／凝結尾，全部平色幾何，機頭朝 local +X。 */
+  private buildAirliner(): THREE.Group {
+    const g = new THREE.Group();
+    const std = (c: string, rough = 0.42) => new THREE.MeshStandardMaterial({
+      color: c, roughness: rough, metalness: 0.12, emissive: c, emissiveIntensity: 0.05,
+    });
+    const white = std('#f4f6f8', 0.36);
+    const stripe = std('#1f6fb2', 0.4);
+    this.planeStripeMats = [stripe];
+    const dark = std('#1d2f3e', 0.3);
+    const grey = std('#c8ced6', 0.5);
+    // 機身：圓柱＋圓機頭＋收尾
+    const fus = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 30, 18), white);
+    fus.rotation.z = Math.PI / 2; g.add(fus);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(1.9, 18, 12), white);
+    nose.scale.set(1.9, 1, 1); nose.position.x = 15; g.add(nose);
+    const tailCone = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.85, 7, 14), white);
+    tailCone.rotation.z = Math.PI / 2; tailCone.position.set(-18.2, 0.55, 0); g.add(tailCone);
+    // 駕駛艙窗＋客艙窗帶＋航空公司色帶（每班換色，不用真商標）
+    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 2.5), dark);
+    cockpit.position.set(16.4, 0.72, 0); cockpit.rotation.z = -0.18; g.add(cockpit);
+    for (const side of [-1, 1]) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(24, 0.5, 0.08), dark);
+      win.position.set(1.5, 0.62, side * 1.88); g.add(win);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(27, 0.62, 0.08), stripe);
+      band.position.set(0.5, -0.55, side * 1.9); g.add(band);
+    }
+    // 主翼：後掠＋上反角，翼尖小翼
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.32, 17.5), grey);
+      wing.position.set(-1.2, -0.55, side * 9.2);
+      wing.rotation.y = side * 0.42; wing.rotation.x = side * -0.07;
+      g.add(wing);
+      const winglet = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.7, 0.18), stripe);
+      winglet.position.set(-4.9, 0.35, side * 17.4); winglet.rotation.y = side * 0.42;
+      g.add(winglet);
+      // 引擎：吊艙＋進氣口深色圓面
+      const eng = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.92, 4.6, 14), white);
+      eng.rotation.z = Math.PI / 2; eng.position.set(1.6, -1.85, side * 7.2); g.add(eng);
+      const intake = new THREE.Mesh(new THREE.CircleGeometry(0.88, 14),
+        new THREE.MeshBasicMaterial({ color: '#10161c' }));
+      intake.position.set(3.92, -1.85, side * 7.2); intake.rotation.y = Math.PI / 2; g.add(intake);
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 0.24), grey);
+      pylon.position.set(0.8, -1.05, side * 7.2); g.add(pylon);
+      // 凝結尾：引擎後方半透明長帶
+      const trail = new THREE.Mesh(new THREE.PlaneGeometry(52, 1.5),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }));
+      trail.rotation.x = -Math.PI / 2;
+      trail.position.set(-28, -1.8, side * 7.2); g.add(trail);
+    }
+    // 垂直尾翼（航空色）＋水平尾翼
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(5.4, 6.4, 0.34), stripe);
+    fin.position.set(-19.2, 3.6, 0); fin.rotation.z = 0.42; g.add(fin);
+    for (const side of [-1, 1]) {
+      const stab = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.24, 7.2), grey);
+      stab.position.set(-19.6, 1.15, side * 3.9); stab.rotation.y = side * 0.38; g.add(stab);
+    }
+    // 起落架：前輪＋主輪，起飛初段／降落末段放下
+    this.planeGear = new THREE.Group();
+    const gearAt = (x: number, z: number) => {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.9, 8), grey);
+      strut.position.set(x, -2.6, z); this.planeGear.add(strut);
+      for (const dz of [-0.42, 0.42]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.34, 12), dark);
+        wheel.rotation.x = Math.PI / 2; wheel.position.set(x, -3.65, z + dz);
+        this.planeGear.add(wheel);
+      }
+    };
+    gearAt(12.5, 0); gearAt(-1.5, -2.4); gearAt(-1.5, 2.4);
+    g.add(this.planeGear);
+    // 航行燈：左紅右綠尾白，update 閃爍
+    const lightGeo = new THREE.SphereGeometry(0.34, 8, 6);
+    this.planeLightMats = ['#ff4438', '#38e07a', '#ffffff'].map((c) =>
+      new THREE.MeshBasicMaterial({ color: c }));
+    const lightPos: [number, number, number][] = [[-4.9, 0.4, -17.6], [-4.9, 0.4, 17.6], [-21.6, 1.2, 0]];
+    lightPos.forEach((p, i) => {
+      const m = new THREE.Mesh(lightGeo, this.planeLightMats[i]);
+      m.position.set(p[0], p[1], p[2]); g.add(m);
+    });
+    g.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = false; });
+    return g;
+  }
+
+  /** 航班調度：每 2.5–3.5 分鐘一班，穿越玩家附近海岸公路上空。
+   *  起飛班由海上機場方向爬升西行，降落班下降東行回機場。 */
+  private updateFlight(dt: number, elapsed: number, context?: { vanX: number; vanZ: number }): void {
+    const f = this.flight;
+    if (!f.active) {
+      f.nextIn -= dt;
+      if (f.nextIn > 0) return;
+      f.no++;
+      f.takeoff = f.no % 2 === 1;
+      const vanX = context?.vanX ?? 206;
+      const vanZ = context?.vanZ ?? -300;
+      const onHighway = vanX > 140 && vanX < 280 && vanZ < 10 && vanZ > -1500;
+      const cx = onHighway ? 206 : Math.max(-60, Math.min(90, vanX));
+      const cz = onHighway
+        ? Math.max(-1330, Math.min(-130, vanZ - 70))
+        : getRoadCenterZ(cx);
+      const dir = f.takeoff ? -1 : 1; // 起飛西行爬升、降落東行下降
+      f.from.set(cx - dir * 340, 0, cz - 26);
+      f.to.set(cx + dir * 340, 0, cz + 26);
+      f.alt0 = f.takeoff ? 60 : 118;
+      f.alt1 = f.takeoff ? 118 : 60;
+      f.dur = 680 / 58;
+      f.t = 0;
+      f.active = true;
+      this.plane.visible = true;
+      const colors = ['#1f6fb2', '#c0272d', '#159a7c', '#7a4fd0', '#e07b24'];
+      const c = colors[(f.no - 1) % colors.length];
+      for (const m of this.planeStripeMats) { m.color.set(c); m.emissive.set(c); }
+    }
+    f.t += dt;
+    const u = Math.min(1, f.t / f.dur);
+    const x = f.from.x + (f.to.x - f.from.x) * u;
+    const z = f.from.z + (f.to.z - f.from.z) * u;
+    const y = f.alt0 + (f.alt1 - f.alt0) * u;
+    this.plane.position.set(x, y, z);
+    // 機頭朝行進方向（local +X），爬升／下降俯仰，輕微坡度
+    const heading = Math.atan2(-(f.to.z - f.from.z), f.to.x - f.from.x);
+    this.plane.rotation.set(0, heading, 0);
+    this.plane.rotateZ(f.takeoff ? 0.085 : -0.07);
+    this.plane.rotateX(Math.sin(elapsed * 0.5) * 0.012);
+    // 起落架：起飛前 25%／降落後 25% 放下，其餘收起
+    this.planeGear.visible = f.takeoff ? u < 0.25 : u > 0.75;
+    const blink = Math.sin(elapsed * 6.2) > 0.55 ? 1 : 0.25;
+    this.planeLightMats.forEach((m, i) => m.color.setScalar(i === 2 ? blink : 1).multiply(
+      new THREE.Color(i === 0 ? '#ff4438' : i === 1 ? '#38e07a' : '#ffffff')));
+    if (u >= 1) {
+      f.active = false;
+      this.plane.visible = false;
+      f.nextIn = 150 + ((f.no * 37) % 61); // 2.5–3.5 分鐘下一班
+    }
   }
 
   private buildShip(len: number, hullColor: string, containers: boolean): THREE.Group {
@@ -860,7 +1012,7 @@ export class CoastalLifeSystem {
   }
 
   /** 除錯／驗證用：活動數量與船位。 */
-  getInfo(): { obstacles: number; surfers: number; sailboats: number; shipX: number; ferryX: number; highwayPeople: number; highwaySurfers: number; highwayShips: number[]; walkers: number; traffic: number; trafficMinGap: number; trafficBraking: number; trafficPositions: { x: number; z: number; dir: number; speed: number }[]; surferPositions: { x: number; z: number; axis: string; dir: number; speed: number }[] } {
+  getInfo(): { obstacles: number; surfers: number; sailboats: number; shipX: number; ferryX: number; highwayPeople: number; highwaySurfers: number; highwayShips: number[]; walkers: number; traffic: number; trafficMinGap: number; trafficBraking: number; trafficPositions: { x: number; z: number; dir: number; speed: number }[]; surferPositions: { x: number; z: number; axis: string; dir: number; speed: number }[]; plane: { active: boolean; x: number; y: number; z: number; takeoff: boolean; flightNo: number; nextInSec: number; gearDown: boolean } } {
     return {
       obstacles: this.obstacles.length, surfers: this.surfers.length,
       sailboats: this.sailboats.length,
@@ -871,6 +1023,15 @@ export class CoastalLifeSystem {
       trafficBraking: this.traffic.filter((c) => c.braking).length,
       trafficPositions: this.traffic.map((c) => ({ x: c.laneX, z: Number(c.z.toFixed(1)), dir: c.dir, speed: Number(c.speed.toFixed(1)) })),
       surferPositions: this.surfers.map((s) => ({ x: Number(s.x.toFixed(1)), z: Number(s.z.toFixed(1)), axis: s.axis, dir: s.dir, speed: Number(s.speed.toFixed(2)) })),
+      plane: {
+        active: this.flight.active,
+        x: Number(this.plane.position.x.toFixed(1)),
+        y: Number(this.plane.position.y.toFixed(1)),
+        z: Number(this.plane.position.z.toFixed(1)),
+        takeoff: this.flight.takeoff, flightNo: this.flight.no,
+        nextInSec: Number(Math.max(0, this.flight.nextIn).toFixed(1)),
+        gearDown: this.planeGear.visible,
+      },
     };
   }
 
@@ -879,6 +1040,7 @@ export class CoastalLifeSystem {
     personX: number; personZ: number; personActive: boolean;
   }): void {
     this.elapsed = elapsed;
+    this.updateFlight(dt, elapsed, context);
     // 大輪船向東緩行、渡輪向西，超出視野範圍繞回
     this.ship.position.x += dt * 2.1;
     if (this.ship.position.x > 215) this.ship.position.x = -215;

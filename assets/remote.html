@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>MAZYLAB CarPlay 遙控器</title>
-<!-- remote-sync: 2026-12-23 連線成功後遊戲端 QR 視窗自動關閉；本地與 GitHub 備援頁同步 -->
-<meta name="mazylab-remote-sync" content="2026-12-23-autoclose-payparking">
+<!-- remote-sync: 2026-12-23 連線成功後圖碼視窗自動關閉＋版權宣告 v.002；本地與備援頁同步 -->
+<meta name="mazylab-remote-sync" content="2026-12-23-autoclose-payparking-copyright-v002">
 <style>
 html,body{margin:0;padding:0;background:#0b1018}
 
@@ -102,7 +102,7 @@ html,body{margin:0;padding:0;background:#0b1018}
 .rm-tab.active{background:#1f7ae0;color:#fff}
 
 /* ===== 2026-12-21 Mo：高科技觸控透明感（玻璃擬態）=====
-   只改視覺排列，不動連線/指令/QR 直達邏輯。 */
+   只改視覺排列，不動連線/指令/圖碼直達邏輯。 */
 html,body{background:#05080f}
 #carplay-remote{background:
  radial-gradient(120% 70% at 85% -10%,rgba(56,189,248,.28),transparent 55%),
@@ -166,6 +166,11 @@ html,body{background:#05080f}
 .rm-tab{border-radius:19px;transition:background .2s,color .2s,transform .12s}
 .rm-tab.active{background:linear-gradient(150deg,rgba(56,189,248,.85),rgba(37,99,235,.75));box-shadow:0 0 24px rgba(56,189,248,.55),inset 0 1px 0 rgba(255,255,255,.45);color:#fff}
 .rm-tab:active,.rm-app:active,.rm-big:active{transform:scale(.96)}
+/* 版權宣告（Mo 2026-12-23）：頁尾白色小字，待機電源畫面與主畫面捲到底都看得到，不擋任何按鈕。
+   wrap 改直向 flex＋滿高，頁尾 margin-top:auto 貼齊底部預留區，主畫面內容短時也不會被浮動分頁列遮住 */
+.rm-wrap{display:flex;flex-direction:column;min-height:100dvh}
+#carplay-remote.standby .rm-wrap{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.rm-copyright{margin:auto 0 4px;padding-top:22px;text-align:center;color:rgba(255,255,255,.75);font-size:12px;font-weight:600;letter-spacing:.3px;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.rm-standby-power{animation:none}}
 
 </style>
@@ -186,7 +191,7 @@ html,body{background:#05080f}
       <div class="rm-parking-alert" data-rm="parking-alert" role="status" aria-live="polite"></div>
       <div class="rm-paybar" data-rm="paybar" role="status" aria-live="polite">
         <div class="rm-paybar-text" data-rm="paybar-text"></div>
-        <button data-rm="pay-parking">🎫 自動支付</button>
+        <button data-rm="pay-parking">🎫 自動結清</button>
       </div>
       <div class="rm-standby">
         <div class="rm-standby-title">🚐 MAZYLAB CarPlay</div>
@@ -305,6 +310,8 @@ html,body{background:#05080f}
           <button class="rm-big cancel" data-rm="ap-cancel" style="display:none">✕ 取消自動駕駛，手動接管</button>
         </section>
       </div>
+      <!-- 版權版本與 src/version.ts GAME_VERSION 同步遞增，本地與備援頁一起改 -->
+      <footer class="rm-copyright" data-rm="copyright">版權宣告：imazylab v.002</footer>
     </div>
     <nav class="rm-tabs">
       <button class="rm-tab active" data-rm-tab="home">🏠<br>主畫面</button>
@@ -318,7 +325,7 @@ html,body{background:#05080f}
 'use strict';
 /* MAZYLAB CarPlay 獨立遙控器頁（2026-12-16 Mo 要求）
    圖碼直接連本頁：開頁即電源畫面、自動連線，不進遊戲主頁。
-   通道：MQTT over WebSocket 多 broker（主）＋ BroadcastChannel（同瀏覽器）。
+   通道：即時訊息通道（主）＋同瀏覽器通道（備援）。
    協定與遊戲 src/carplay.ts 相同：hello/command -> ack/state。 */
 var TRACKS=[['🚲','夕陽單車道','主題曲・mowei',1],['🚐','卡撘車趣','主題曲・mowei',1],['🎸','露營輕音樂・金黃公路','CarPlay 露營音樂電台'],['🌊','海浪聲・金黃沙灘','海岸環境音'],['🐦','森林鳥鳴・松林清晨','松林環境音'],['🔥','營火劈啪・星空夜話','營火環境音'],['🌧','雨聲・帳篷夜雨','雨夜環境音'],['☕','爵士咖啡館・午後拿鐵','慢板爵士']];
 var STATIONS=[['🌐','ICRT','FM 100.7','英語流行音樂與新聞',1],['🛸','飛碟電台','FM 92.1','流行音樂與談話',1],['🎵','中廣流行網 i like radio','FM 103.3','華語流行音樂',1],['🎧','中廣音樂網 i radio','FM 96.3','西洋流行音樂',1],['🚔','警廣全國治安交通網','FM 104.9','路況與治安資訊',1],['📻','AsiaFM 亞洲電台','FM 92.7','流行音樂',1],['🎙','M Radio 全國廣播','FM 106.1','台中流行音樂台',1],['🏙','臺北廣播電台','FM 93.1','台北市政府電台',1],['🔥','Hit FM 聯播網','FM 107.7','無公開串流',0],['🎓','國立教育廣播電臺','FM 101.7','無公開串流',0],['📰','中廣新聞網','AM 657','新聞與談話',1],['🌾','中廣鄉親網','AM 585','台語節目與鄉親服務',1],['🚔','警廣臺南分臺','AM 1314','台南路況資訊',1],['🚔','警廣新竹分臺','AM 1512','新竹路況資訊',1],['🏙','臺北廣播電台','AM 1134','台北市政府電台',1],['🇹🇼','中央廣播電臺 RTI 臺灣之音','網路直播','華語新聞與文化節目',1]];
@@ -349,11 +356,11 @@ function setStatus(text,kind){
   var sub=q('standby-sub');
   if(sub&&!entered&&!powerRequested)sub.textContent=kind==='ok'?'已連線，點電源開啟 CarPlay':kind==='err'?text:'正在連回遊戲裡的 CarPlay…';
 }
-/* ---- MQTT over WebSocket（與遊戲端相同實作） ---- */
+/* ---- 即時訊息通道（與遊戲端相同實作） ---- */
 function encStr(v){var b=new TextEncoder().encode(v);var o=new Uint8Array(2+b.length);o[0]=b.length>>8;o[1]=b.length&255;o.set(b,2);return o}
 function pkt(t,body){var n=body.length,len=[];do{var b=n%128;n=Math.floor(n/128);if(n)b|=128;len.push(b)}while(n);var o=new Uint8Array(1+len.length+body.length);o[0]=t;o.set(len,1);o.set(body,1+len.length);return o}
 function cat(ps){var o=new Uint8Array(ps.reduce(function(a,b){return a+b.length},0)),f=0;ps.forEach(function(p){o.set(p,f);f+=p.length});return o}
-var mqtt={sockets:{},buffers:{},open:{},timers:{},attempts:{},pid:1,topics:[],clientId:'mazy-cp-phone-'+Math.random().toString(36).slice(2,10),
+var mqtt={sockets:{},buffers:{},open:{},timers:{},attempts:{},pid:1,topics:[],linkId:'mazy-cp-phone-'+Math.random().toString(36).slice(2,10),
   openCount:function(){return Object.keys(this.open).length},
   connect:function(topics){var self=this;this.topics=topics;BROKERS.forEach(function(u){self.connectBroker(u)});
     setInterval(function(){Object.keys(self.open).forEach(function(u){try{self.sockets[u].send(pkt(0xc0,new Uint8Array(0)))}catch(e){}})},25000)},
@@ -362,7 +369,7 @@ var mqtt={sockets:{},buffers:{},open:{},timers:{},attempts:{},pid:1,topics:[],cl
   connectBroker:function(url){var self=this;if(this.sockets[url])return;var ws;
     try{ws=new WebSocket(url,['mqtt'])}catch(e){this.retry(url);return}
     ws.binaryType='arraybuffer';this.sockets[url]=ws;this.buffers[url]=new Uint8Array(0);
-    ws.onopen=function(){ws.send(pkt(0x10,cat([encStr('MQTT'),new Uint8Array([4,2,0,60]),encStr(self.clientId)])))};
+    ws.onopen=function(){ws.send(pkt(0x10,cat([encStr('MQTT'),new Uint8Array([4,2,0,60]),encStr(self.linkId)])))};
     ws.onmessage=function(e){if(!(e.data instanceof ArrayBuffer))return;var prev=self.buffers[url],m=new Uint8Array(prev.length+e.data.byteLength);m.set(prev);m.set(new Uint8Array(e.data),prev.length);self.buffers[url]=self.parse(url,m)};
     var drop=function(){if(self.sockets[url]===ws)delete self.sockets[url];if(self.open[url]){delete self.open[url];onBrokerStatus()}self.retry(url)};
     ws.onclose=drop;ws.onerror=function(){try{ws.close()}catch(e){drop()}}},
@@ -471,7 +478,7 @@ function render(){
   root.classList.toggle('standby',!entered);
   var parkingAlert=q('parking-alert');
   if(parkingAlert){var pa=s.nearbyParking;var parkingText=pa?'🅿 附近有自動停車場：'+pa.name+'・'+Math.round(pa.distanceM)+'m・空位 '+pa.available+' 格'+(pa.charging?'・⚡充電':''):'';if(parkingAlert.textContent!==parkingText)parkingAlert.textContent=parkingText;parkingAlert.classList.toggle('show',!!parkingText&&!s.parkingPayment)}
-  var paybar=q('paybar');if(paybar){var pay=s.parkingPayment;paybar.classList.toggle('show',!!pay);if(pay){setText('paybar-text','🎫 '+pay.name+'待繳 NT$'+pay.amount+' — 自動支付，繳完閘門開啟');var payBtn=q('pay-parking');if(payBtn)payBtn.textContent='🎫 自動支付 NT$'+pay.amount}}
+  var paybar=q('paybar');if(paybar){var pay=s.parkingPayment;paybar.classList.toggle('show',!!pay);if(pay){setText('paybar-text','🎫 '+pay.name+'待繳 NT$'+pay.amount+' — 自動結清，繳完閘門開啟');var payBtn=q('pay-parking');if(payBtn)payBtn.textContent='🎫 自動結清 NT$'+pay.amount}}
   var sub=q('standby-sub');
   if(sub&&!entered)sub.textContent=powerRequested?'CarPlay 開啟中…':s.powerOn?'車上 CarPlay 已開啟，點電源進入主畫面':'點電源開啟，進入 CarPlay 主畫面';
   setText('home-time',s.timeText);

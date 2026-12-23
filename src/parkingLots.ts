@@ -219,13 +219,13 @@ function paymentPose(lot: PaidParkingLot): { x: number; z: number } {
 }
 /** 閘門機箱（2026-12-19 Mo）：由開口邊緣往中間移，距行車中心線
  *  約 3.35m（山頂受格位限制 4.2m），退入場內側不壓公路車道；
- *  短桿只跨到中心線附近，不再整條 13m 橫跨開口。 */
+ *  桿身加長全跨開口（2026-12-23 Mo 全五座加長完整）。 */
 function gateMachinePose(lot: PaidParkingLot): { x: number; z: number; dx: number; dz: number } {
   switch (lot.id) {
     case 'familymart': return { x: lot.gate.x + 0.8, z: lot.gate.z + 3.35, dx: 0, dz: -1 };
     case 'seven': return { x: lot.gate.x + 0.6, z: lot.gate.z - 3.35, dx: 0, dz: 1 };
     case 'beach': return { x: 23.2, z: 13.8, dx: 1, dz: 0 };
-    case 'summit': return { x: -39.4, z: -75.9, dx: -1, dz: 0 }; // 機箱向通道中間移，短桿向上抬，避開掃掠
+    case 'summit': return { x: -39.4, z: -75.9, dx: -1, dz: 0 }; // 機箱向通道中間移，長桿向上抬，避開掃掠
   }
 }
 
@@ -418,7 +418,9 @@ export class PaidParkingSystem {
     for (const stall of lot.stalls) buildCharger(g, lot, stall, this.chargerLeds);
     if (summit) for (const stall of lot.stalls)
       groundMark(g, '⚡ EV', 1.45, 0.55, stall.x + 2.35, gy + 0.13, stall.z, stall.yaw, 'rgba(10,90,60,0.96)');
-    // 收費閘門：中間機箱＋短紅白桿（進場靠近自動往上抬；出場繳費後放行）
+    // 收費閘門：機箱＋完整紅白桿全跨開口（2026-12-23 Mo：好幾座
+    // 閘門太短，全五座加長完整往上；家前場在 journey 同規格）。
+    // 進場靠近自動往上抬；出場繳費後放行。
     const gate = lot.gate;
     const machine = gateMachinePose(lot);
     const armDir = { x: machine.dx, z: machine.dz };
@@ -432,7 +434,13 @@ export class PaidParkingSystem {
     const arm = new THREE.Group();
     arm.position.set(postX, gy + 1.02, postZ);
     g.add(arm);
-    const armSegments = 7; // 約 3.6m 短桿，只跨到行車中心線附近
+    // 桿長算到開口遠端邊緣（開口半寬 6.5m）再多跨一點：舊 7 段
+    // 約 3.6m 只到中心線，另一半開口沒欄（Mo 指太短）。機箱位置
+    // 不動（避開車輛掃掠），只加長桿身，開啟整支往上抬。
+    const armReach = armDir.z !== 0
+      ? Math.abs(machine.z - (gate.z + armDir.z * 6.5))
+      : Math.abs(machine.x - (gate.x + armDir.x * 6.5));
+    const armSegments = Math.ceil((armReach + 0.25 - 0.3) / 0.52) + 1;
     for (let i = 0; i < armSegments; i++) {
       const seg = box(arm, 0.09, 0.16, 0.52,
         armDir.x * (0.3 + i * 0.52), 0, armDir.z * (0.3 + i * 0.52),
@@ -478,7 +486,7 @@ export class PaidParkingSystem {
     }
   }
 
-  /** main 設定閘門鎖定（出場未繳費不抬起短桿）。 */
+  /** main 設定閘門鎖定（出場未繳費不抬起欄杆）。 */
   public setGateHold(lotId: string, hold: boolean): void {
     const e = this.gateArms.get(lotId);
     if (e) e.hold = hold;
@@ -520,7 +528,7 @@ export class PaidParkingSystem {
       e.open01 = THREE.MathUtils.clamp(
         e.open01 + Math.sign(target - e.open01) * Math.min(step, Math.abs(target - e.open01)), 0, 1);
       const ease = e.open01 * e.open01 * (3 - 2 * e.open01);
-      // 短桿開啟時一律往上抬起（Mo 2026-12-19 再次確認；各場桿向不同，符號逐場對應）
+      // 長桿開啟時一律往上抬起（Mo 2026-12-19 再次確認；各場桿向不同，符號逐場對應）
       if (lot.gate.side === 'east') e.arm.rotation.x = -ease * 1.45;
       else if (lot.gate.side === 'west') e.arm.rotation.x = ease * 1.45;
       else e.arm.rotation.z = (gateMachinePose(lot).dx < 0 ? -1 : 1) * ease * 1.45;

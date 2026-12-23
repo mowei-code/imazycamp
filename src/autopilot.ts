@@ -17,6 +17,8 @@ export interface RoutePoint {
   halt?: boolean;
   /** 到這一點的路段速限 m/s（車道／商店接近／倒車入格低速機動）。 */
   maxSpeed?: number;
+  /** 終點必須精準到位才算抵達（前進進車庫用，不在門口提前結束）。 */
+  precise?: boolean;
 }
 
 export interface RouteStop {
@@ -228,6 +230,8 @@ export function autopilotStep(
     targetSpeed = Math.min(targetSpeed, stopEuclidEarly < 3 ? 0.55 : 0.85);
   }
   if (reversing && !stop && remainingM > 0.35 && brakeDist <= 1.2) targetSpeed = 0.45;
+  // 精準前進終點（進車庫）末段同樣蠕行到位，不停在定位前 1.2m 振盪。
+  if (!reversing && !stop && route.points[route.points.length - 1].precise && remainingM > 0.35 && brakeDist <= 1.2) targetSpeed = 0.45;
   // 換檔點要真的開到點上停穩（蠕行到 0.25m 內），否則停在點前永遠不換檔。
   if (haltArc !== Infinity && brakeDist > 0.05 && brakeDist <= 1.2) targetSpeed = 0.5;
   // 倒車入格限速：步行級速度慢慢倒，車尾對齊格子不衝撞鄰車。
@@ -329,17 +333,27 @@ export function autopilotStep(
   // 硬擋停在繳費點前方數公尺（全家／7-Eleven 智慧場實測停在
   // 閘口不轉 paused），也要停下來等繳費，不能永遠 driving。
   const isPayStop = !!stop && stop.id.endsWith('gate-pay');
+  // 繳費停靠必須真的開到閘門前繳費點才停（2026-12-23 Mo v.001
+  // 家前 1 號格自駕回家撞牆）：舊版 distToStop<4.5＋歐氏<3.6m
+  // 在場內迴轉彎道就提早暫停，繳費續行又把進度跳到繳費點弧長，
+  // 跳過迴轉／對正閘門路段，車斜切圍籬／牆。現在繳費點前
+  // 1.4m 弧長內、歐氏 2m 內才停；只有已越過繳費弧長又被閘門
+  // 硬擋停住（distToStop≈0、車速近零）才用寬鬆判定等繳費。
+  const arrivedPayStop = isPayStop && (
+    (distToStop < 1.4 && stopEuclid < 2.0 && Math.abs(van.speed) < 0.65) ||
+    (distToStop < 0.5 && stopEuclid < 4.6 && Math.abs(van.speed) < 0.35));
   const arrivedStop =
-    stop && (distToStop < 0.9 || (stop.yaw === undefined && distToStop < 4.5)) && Math.abs(van.speed) < (reversing ? 0.35 : stop.yaw === undefined ? 1.2 : 0.6) &&
+    arrivedPayStop ? stop
+    : stop && !isPayStop && distToStop < 0.9 && Math.abs(van.speed) < (reversing ? 0.55 : stop.yaw === undefined ? 1.2 : 0.6) &&
     stopYawErr < (reversing ? 0.1 : stop.yaw === undefined ? 0.32 : 0.05) &&
-    (stopEuclid < (reversing ? 0.32 : 0.45) ||
-      ((stop.yaw === undefined ? distToStop < 4.5 : distToStop < 0.12) && stopEuclid < (stop.yaw === undefined ? 3.6 : reversing ? 0.55 : 0.7)) ||
-      (isPayStop && Math.abs(van.speed) < 0.35 && stopEuclid < 4.6)) // 前進停入 0.45m 內已置中；0.32 門檻會卡在格內蠕行永遠不宣告（觀景格實測停在 0.35m）
+    (stopEuclid < (reversing ? 0.4 : 0.45) ||
+      (distToStop < 0.12 && stopEuclid < (reversing ? 0.75 : 1.3))) // 前進停入 0.45m 內已置中；倒車入格停在格心 0.63m 前後蠕行振盪永遠不宣告（2026-12-23 7-Eleven 智慧場出場停店前格實測）
       ? stop
       : null;
   const endPoint = route.points[route.points.length - 1];
-  // 倒車入庫終點要真的倒到位才算抵達，不在門口提前結束。
-  const arrivedDest = endPoint.reverse
+  // 精準終點（倒車入格／前進進車庫）要真的到位才算抵達，
+  // 不在門口提前結束（前進進庫曾在定位前 1.8m 就宣告抵達）。
+  const arrivedDest = endPoint.reverse || endPoint.precise
     ? !stop && remainingM < 0.4 && Math.hypot(van.x - endPoint.x, van.z - endPoint.z) < 0.65 && Math.abs(van.speed) < 0.4
     : !stop && remainingM < 1.8 && Math.hypot(van.x - endPoint.x, van.z - endPoint.z) < 3.2 && Math.abs(van.speed) < 1.0;
 
