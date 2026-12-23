@@ -1597,7 +1597,7 @@ export class JourneySystem {
   private tvLastDrawnTime = -1;
   private tvTmpVec = new THREE.Vector3();
   public tvVideoOpen = false;
-  /** 介紹影片流暢排程（2026-12-23 Mo 登入後影片仍卡）：
+  /** 介紹影片流暢排程（2026-12-23 Mo 進入遊戲後影片仍卡）：
    *  首頁不載入；進客廳才串流，緩衝足夠才起播，避免邊載邊卡。
    *  tvPlayWanted 記住「應該播」意圖，canplay/progress 到達時再真正 play；
    *  tvPlayPending 防止重複 play() 互相打斷（AbortError／起播抖動）。 */
@@ -1605,6 +1605,8 @@ export class JourneySystem {
   private tvPlayWanted = false;
   private tvPlayPending = false;
   private tvBuffering = false;
+  private tvBlobUrl: string | null = null;
+  private tvBlobFetching = false;
   /** 供實機／headless 定位卡頓：緩衝秒數、readyState、貼圖預算。 */
   public get tvDebugState(): Record<string, unknown> {
     const v = this.tvVideoEl;
@@ -1632,6 +1634,7 @@ export class JourneySystem {
       textureWidth: this.tvCanvas?.width ?? null,
       textureHeight: this.tvCanvas?.height ?? null,
       textureFpsCap: 6,
+      blobReady: !!this.tvBlobUrl,
     };
   }
   /** 電視影片目前是否真的出聲（播放中、未靜音、音量>0）：
@@ -1708,7 +1711,7 @@ export class JourneySystem {
   /** 家前停車場收費閘門欄杆（完整跨開口，車靠近自動往上抬）。 */
   private homeGateArm: THREE.Group | null = null;
   public homeGateOpen01 = 0;
-  /** 出場未繳費時 main 鎖住閘門不抬起短桿（2026-12-17 Mo：離開要繳費）。 */
+  /** 出場未繳費時 main 鎖住閘門不抬起欄杆（2026-12-17 Mo：離開要繳費）。 */
   public homeGateHold = false;
   public coffeeArmCount = 0;
   /** MAZY 機器人只載入一份 geometry/texture，咖啡吧台與兩店店員 clone 共用。 */
@@ -2055,16 +2058,25 @@ export class JourneySystem {
       if (video.muted) {
         if (video.volume <= 0) { video.volume = 0.9; vol.value = '0.9'; }
         video.muted = false;
-        if (video.paused) this.requestTvPlayback(true);
+        // iPad Safari：靜音 autoplay 的影片直接 unmute 常不出聲或
+        // 語音卡住，要在使用者手勢內 pause+play 重新啟動音訊管線，
+        // 聲音才立即出來（2026-12-23 Mo 講一句卡很久）。
+        if (!video.paused) video.pause();
+        this.requestTvPlayback(true);
       } else {
         video.muted = true;
       }
       sync();
     });
     vol.addEventListener('input', () => {
+      const wasMuted = video.muted;
       video.volume = Number(vol.value);
       // 拉音量滑桿是使用者明確操作：拉到 >0 即開聲音，拉到 0 即靜音。
       video.muted = video.volume <= 0;
+      if (wasMuted && !video.muted) {
+        if (!video.paused) video.pause();
+        this.requestTvPlayback(true);
+      }
       sync();
     });
     closeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.closeTvVideo(); });
@@ -2093,6 +2105,40 @@ export class JourneySystem {
     video.preload = 'auto';
     video.src = 'assets/video/intro-mailibao.mp4';
     video.load();
+    this.preloadTvBlob();
+  }
+
+  /** 語音卡頓根治（2026-12-23 Mo：講一句卡很久才出來，音量沒問題）：
+   *  邊串流邊播時緩衝只領先一點點，網路/伺服器一慢就 waiting 停住，
+   *  語音一句一句卡。進客廳同時把整支 1.6MB 影片抓成本地 blob，
+   *  抓完無縫換成本地來源（保留播放位置/靜音/播放意圖），之後
+   *  循環與開聲音都不再受網路緩衝影響。抓取失敗就維持串流。 */
+  private preloadTvBlob(): void {
+    if (this.tvBlobFetching || this.tvBlobUrl || typeof fetch !== 'function') return;
+    this.tvBlobFetching = true;
+    fetch('assets/video/intro-mailibao.mp4', { cache: 'force-cache' })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
+      .then((blob) => {
+        const video = this.tvVideoEl;
+        if (!video || blob.size < 100000) return;
+        this.tvBlobUrl = URL.createObjectURL(blob);
+        if (video.src.startsWith('blob:')) return;
+        const t = video.currentTime;
+        const wasMuted = video.muted;
+        const wasPaused = video.paused;
+        video.src = this.tvBlobUrl;
+        video.load();
+        const restore = () => {
+          video.removeEventListener('loadedmetadata', restore);
+          try { video.currentTime = Math.min(t, Math.max(0, (video.duration || 20) - 0.1)); } catch { /* ignore */ }
+          video.muted = wasMuted;
+          if (!wasPaused || this.tvPlayWanted) this.requestTvPlayback(true);
+          this.syncTvControls();
+        };
+        video.addEventListener('loadedmetadata', restore);
+      })
+      .catch(() => { /* 維持串流來源，不中斷播放 */ })
+      .finally(() => { this.tvBlobFetching = false; });
   }
 
   /** 目前播放點往前已緩衝秒數。 */
@@ -4540,17 +4586,20 @@ export class JourneySystem {
     }
     cyl(parent, 0.12, 0.12, 6.4, HIGHWAY_X + side * 7.8, fy + 3.2, store.z + 24, 0x8a949e);
     parkingPlaque(parent, `${store.shortName} 便利商店`, 3.4, 0.72, HIGHWAY_X + side * 7.8, fy + 5.95, store.z + 24, side > 0 ? -Math.PI / 2 : Math.PI / 2, fm ? 'rgba(0,122,61,0.97)' : 'rgba(230,90,20,0.97)');
-    // 室內燈（2026-12-17 Mo：進店全黑）：沿店深三盞、位置依 dir 鏡像
-    // （舊版 7-Eleven 一盞落在店外停車格）、強度加大並登記夜間補亮，
-    // 日夜都明亮；天花加自發光燈條看得出有燈。
+    // 室內燈（2026-12-17 Mo：進店全黑；2026-12-23 Mo 參考圖：貨架
+    // 商品刺眼不真實）：沿店深三盞、位置依 dir 鏡像，改暖色柔光
+    // （參考圖深色天花＋暖色線燈／木質櫃檯），強度 20→14.5、衰減
+    // 加大讓貨架有明暗層次不再整片死白；夜間補亮登記不變，夜雨
+    // 哨兵同輪驗證不黑。天花燈條改暖白低自發光，不再刺眼。
     for (const lx of [2.5, -3, -8.5]) {
-      const inLight = new THREE.PointLight(0xfff4e0, 20, 34, 1.12);
+      const inLight = new THREE.PointLight(0xffe3ba, 14.5, 30, 1.28);
       inLight.position.set(dir * lx, 3.05, 0);
       g.add(inLight);
-      this.indoorLights.push({ light: inLight, base: 20 });
+      this.indoorLights.push({ light: inLight, base: 14.5 });
       for (const lz of [-4.2, 0, 4.2]) {
-        const strip = box(g, 0.5, 0.07, 3.4, dir * lx, 3.32, lz * STORE_GLB_WIDE, 0xfff8e6,
-          { emissive: 0xfff1cc, cast: false });
+        const strip = box(g, 0.5, 0.07, 3.4, dir * lx, 3.32, lz * STORE_GLB_WIDE, 0xf7ead2,
+          { emissive: 0xffe9c4, cast: false });
+        (strip.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.16;
         strip.receiveShadow = false;
       }
     }
@@ -4646,6 +4695,7 @@ export class JourneySystem {
         const info = normalizeImportedModel(model, {
           doubleSide: true, roughness: 0.68, emissiveIntensity: 0.16, maxMetalness: 0,
         });
+        this.clearStoreEntranceBoxes(model, fm);
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
@@ -4653,8 +4703,26 @@ export class JourneySystem {
           mesh.receiveShadow = true;
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           for (const m of mats as THREE.MeshStandardMaterial[]) {
-            if ((m.name ?? '').startsWith('glass_') || m.transparent) m.emissiveIntensity = 0.03;
-            else if (!m.map) m.emissiveIntensity = 0.16;
+            // 2026-12-23 Mo 參考圖：分材質柔和化。貼圖已離線調色
+            // （降飽和／暖色／抬黑壓白），runtime 再依類別給粗糙度
+            // 與自發光下限：商品保留可讀但不螢光，大面積貨架／地板
+            // ／牆面更啞光。黑貼圖 fallback shader 與解耦底色不動，
+            // 夜雨哨兵同輪驗證不黑（下限只降到 0.11，不回 0.07）。
+            const cat = (m.name ?? '').split('_')[0];
+            m.envMapIntensity = 0.22;
+            if (cat === 'glass' || m.transparent) {
+              m.emissiveIntensity = 0.025;
+              m.roughness = 0.32;
+            } else if (cat === 'product') {
+              m.emissiveIntensity = 0.13;
+              m.roughness = 0.82;
+            } else if (cat === 'wood') {
+              m.emissiveIntensity = 0.11;
+              m.roughness = 0.78;
+            } else {
+              m.emissiveIntensity = 0.11;
+              m.roughness = 0.88;
+            }
           }
         });
         outer.add(model);
@@ -4665,6 +4733,63 @@ export class JourneySystem {
         console.error(`[journey] ${store.shortName} GLB 載入失敗`, err);
       }
     });
+  }
+
+  /**
+   * 門口箱子清除（2026-12-23 Mo：7-Eleven 門口箱子擋門口不知用途，
+   * 兩店門口檢查）：GLB 模型座標 x 寬／y 深（前 y=-9）／z 高。
+   * 7-Eleven 中島前端堆滿黃色商品箱正對入口直行路線，移除前端
+   * （y<-4.35、|x|<2.7、z<1.65）product 三角形，貨架本體保留；
+   * 全家入口左側藍色貨箱（metal_0_105_165、x -3..-0.5、
+   * y -8.15..-7.25、z<0.65）同樣移除。只刪三角形不動材質／碰撞
+   * 註冊，入口淨空、歡迎光臨與購物白點不受影響。
+   */
+  private clearStoreEntranceBoxes(model: THREE.Object3D, fm: boolean): void {
+    let removed = 0;
+    model.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const name = mats[0]?.name ?? '';
+      const inZone = (x: number, y: number, z: number): boolean => fm
+        ? name === 'metal_0_105_165' && x > -3.0 && x < -0.5 && y > -8.15 && y < -7.25 && z < 0.65
+        : name.startsWith('product_') && y < -4.35 && Math.abs(x) < 2.7 && z < 1.65;
+      const geo = mesh.geometry;
+      const pos = geo.getAttribute('position');
+      if (!pos) return;
+      const centroidInZone = (a: number, b: number, c: number): boolean => inZone(
+        (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3,
+        (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3,
+        (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3,
+      );
+      const index = geo.getIndex();
+      if (index) {
+        const keep: number[] = [];
+        for (let t = 0; t + 2 < index.count; t += 3) {
+          const a = index.getX(t); const b = index.getX(t + 1); const c = index.getX(t + 2);
+          if (centroidInZone(a, b, c)) removed++;
+          else keep.push(a, b, c);
+        }
+        if (keep.length !== index.count) geo.setIndex(keep);
+      } else {
+        const keepVerts: number[] = [];
+        for (let t = 0; t + 2 < pos.count; t += 3) {
+          if (centroidInZone(t, t + 1, t + 2)) removed++;
+          else keepVerts.push(t, t + 1, t + 2);
+        }
+        if (keepVerts.length !== pos.count) {
+          for (const key of Object.keys(geo.attributes)) {
+            const attr = geo.getAttribute(key);
+            const arr = new Float32Array(keepVerts.length * attr.itemSize);
+            keepVerts.forEach((v, i) => {
+              for (let k = 0; k < attr.itemSize; k++) arr[i * attr.itemSize + k] = attr.getComponent(v, k);
+            });
+            geo.setAttribute(key, new THREE.BufferAttribute(arr, attr.itemSize));
+          }
+        }
+      }
+    });
+    if (removed > 0) console.info(`[journey] ${fm ? '全家' : '7-Eleven'} 門口箱子移除 ${removed} 個三角形`);
   }
 
   private disposeStoreGlb(root: THREE.Object3D): void {
@@ -5710,7 +5835,7 @@ export class JourneySystem {
     this.applyVisibility();
     this.checklistAllowed = false;
     this.applyChecklistVisibility();
-    this.showSubtitle('🏠 回到家了！旅程結束 — 回到客廳沙發休息，下次再出發', 6400);
+    this.showSubtitle('🏠 回到家了！旅程結束 — 休息一下，點「🔄 重新出發」可以再去露營', 6400);
   }
 
   public allLoaded(): boolean {
@@ -5915,7 +6040,10 @@ export class JourneySystem {
       return { id: 'stand', label: '按 E 從沙發跳起來 — 我要去旅行露營了！' };
     }
     if (this.stage === 'returned') {
-      return this.tvVideoOpen ? null : pick([tvCand]);
+      // 回家後重新出發（2026-12-23 Mo：回到家沒有重新出發選項）：
+      // 白點指電視看影片，其餘位置常駐重新出發，不卡在客廳。
+      if (!this.tvVideoOpen && pick([tvCand])) return { id: tvCand.id, label: tvCand.label };
+      return { id: 'restart', label: '🔄 重新出發 — 從沙發跳起來，再去露營！' };
     }
     if (this.stage === 'living') {
       if (this.selectionOpen || this.tvVideoOpen) return null;
@@ -6430,7 +6558,7 @@ export class JourneySystem {
       const vz = this.vanRoot.position.z;
       const nearDoorX = Math.abs(vx - GARAGE_CENTER.x) < 7;
       let target = 0;
-      if (this.doorOpening && nearDoorX && vz > -13 && vz < 7) target = 1;
+      if (this.doorOpening && Math.abs(vx - GARAGE_CENTER.x) < 10 && vz > -26 && vz < 7) target = 1; // 自駕回家提早開門
       else if (this.stage === 'highway' && nearDoorX && vz > -13 && vz < -5) target = 1; // 剛出門還沒完全離開
       else if (this.stage === 'returning' && Math.hypot(vx - GARAGE_CENTER.x, vz + 8.15) < 20) target = 1;
       // 車開出後晚 3 秒才開始關（Mo 2026-12-20 更正）：車尾完全
