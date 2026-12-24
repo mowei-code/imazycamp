@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { CabinPowerState, WeatherType } from './types';
+import { CABIN_PACKAGE, computeCabinPower, type CabinPowerReading } from './cabinPackage';
 
 export interface CabinInteractionTarget {
-  kind: 'power_panel' | 'light_touch_panel' | 'av_system' | 'faucet' | 'bunk_bed' | 'driver_seat' | 'exit_door' | 'dinette_seat';
+  kind: 'power_panel' | 'light_touch_panel' | 'av_system' | 'faucet' | 'bunk_bed' | 'driver_seat' | 'passenger_seat' | 'exit_door' | 'dinette_seat';
   label: string;
 }
 
@@ -19,6 +20,58 @@ export const DEFAULT_CABIN_LIGHT_BRIGHTNESS = 0.85;
  * AV entertainment unit, live power control panel, RGB light touch panel, ceiling lighting, sliding door),
  * roof solar power generation, and walk-in cabin exploration.
  */
+
+/** 程序化木紋（Mo 2026-12-24）：近白底＋深色年輪紋，乘上色票色不洗白。 */
+function woodGrainTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#e8dcc8'; ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 46; i++) {
+    const y = (i / 46) * 256 + Math.sin(i * 12.9898) * 3;
+    ctx.strokeStyle = i % 5 === 0 ? 'rgba(110,76,42,0.30)' : 'rgba(140,102,60,0.16)';
+    ctx.lineWidth = i % 5 === 0 ? 2.2 : 1.1;
+    ctx.beginPath();
+    for (let x = 0; x <= 256; x += 16) {
+      const yy = y + Math.sin(x * 0.045 + i * 1.7) * 2.4;
+      if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.stroke();
+  }
+  for (let i = 0; i < 5; i++) {
+    const x = 30 + i * 52, y = 40 + (i * 67) % 180;
+    ctx.strokeStyle = 'rgba(100,66,34,0.6)';
+    for (let r = 3; r < 12; r += 3) {
+      ctx.beginPath(); ctx.ellipse(x, y, r * 1.7, r, 0.2, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 1);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+function stoneTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#d9dde0'; ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    const x = (Math.sin(i * 127.1) * 43758.5 % 1 + 1) % 1 * 256;
+    const y = (Math.sin(i * 311.7) * 12543.8 % 1 + 1) % 1 * 256;
+    ctx.fillStyle = i % 3 ? 'rgba(90,100,110,0.35)' : 'rgba(255,255,255,0.5)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
 export class CamperCabinSystem {
   public power: CabinPowerState = {
     batteryPercent: 78,
@@ -46,6 +99,18 @@ export class CamperCabinSystem {
 
   // 坐到餐桌旁（客廳區）：坐下時眼睛高度降到 1.28 m，看向餐桌與對面牆面
   public seatedAtDinette = false;
+  /** 躺在雙層床下鋪小憩（Mo 2026-12-24：點擊小憩人要躺下去）。 */
+  public lyingOnBunk = false;
+  /** 副駕旋轉座椅面向餐桌（Mo 2026-12-24）。 */
+  public passengerSeatFacingDinette = false;
+  /** 電力板顯示初始關閉（待機黑屏），觸控後才亮起並彈出調節窗（Mo 2026-12-24）。 */
+  public panelDisplayOn = false;
+  private passengerSeatGroup = new THREE.Group();
+  private driverSeatGroup = new THREE.Group();
+  private tvScreenPlane: THREE.Mesh | null = null;
+  private cabinHitBoxes: { kind: CabinInteractionTarget['kind']; mesh: THREE.Mesh }[] = [];
+  private passengerSeatYaw = 0;
+  public powerReading: CabinPowerReading | null = null;
 
   // 客廳／睡覺區的暖光燈具（跟著電源面板的車內照明開關、顏色與亮度連動）
   private pendantLight: THREE.PointLight;
@@ -101,6 +166,14 @@ export class CamperCabinSystem {
       'RoofTrunk',
       'SpareTire',
       'SpareRim',
+      'SeatPedestal_Driver',
+      'SeatHeadrest_Passenger',
+      'SeatBack_Passenger',
+      'SeatBase_Passenger',
+      'SeatPedestal_Passenger',
+      'SeatHeadrest_Driver',
+      'SeatBack_Driver',
+      'SeatBase_Driver',
       'SideLowerR',
       'GlassSideR',
     ]);
@@ -115,6 +188,8 @@ export class CamperCabinSystem {
     // Locate articulated / emissive parts from camper_upgrades.glb
     // Hide legacy boxy right-side corner panels so the sculpted rounded campervan body shows cleanly
     const hideUpgradeNames = new Set([
+      'PowerPanelHousing', 'PowerPanelBezel', 'PowerPanelScreen',
+      'PowerSwitch_0', 'PowerSwitch_1', 'PowerSwitch_2',
       'SideLowerR_Front',
       'BeltTrimR_Front',
       'SideLowerR_Rear',
@@ -165,6 +240,58 @@ export class CamperCabinSystem {
         mesh.material = this.avLedMat;
       }
     });
+
+
+    // 內裝材質優化（Mo 2026-12-24：整個車內白濛濛）：包裹色票深一階、
+    // 自發光降到 0.04 只作保險下限，不再洗白；玻璃與車身烤漆不動。
+    {
+      const seen = new Set<THREE.Material>();
+      for (const root of [vanBaseModel, upgradesModel]) {
+        root.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            if (!m || seen.has(m)) continue;
+            seen.add(m);
+            // 流理台金屬：水槽不鏽鋼＋水龍頭鍍鉻，真金屬反射不白濛濛
+            if (m.name === 'StainlessSteel' || m.name === 'UpgChrome') {
+              const sm = m as THREE.MeshStandardMaterial;
+              sm.color.set(m.name === 'UpgChrome' ? '#d4d9de' : '#b9c1c8');
+              sm.metalness = 0.92;
+              sm.roughness = m.name === 'UpgChrome' ? 0.16 : 0.30;
+              sm.emissive.set('#3a424a');
+              sm.emissiveMap = null;
+              sm.emissiveIntensity = 0.03;
+              sm.envMapIntensity = 0.95;
+              sm.needsUpdate = true;
+              continue;
+            }
+            const hex = CABIN_PACKAGE.materials[m.name];
+            if (!hex) continue;
+            const sm = m as THREE.MeshStandardMaterial;
+            sm.color.set(hex);
+            sm.emissive.set(hex);
+            sm.emissiveMap = null;
+            sm.emissiveIntensity = 0.04;
+            sm.roughness = Math.max(sm.roughness, 0.72);
+            sm.metalness = Math.min(sm.metalness, 0.05);
+            sm.envMapIntensity = 0.12;
+            sm.needsUpdate = true;
+            // 木紋裝飾：地板／天花／櫃體／餐桌／床架走同一張程序化木紋
+            if (['FloorPlankOak', 'CeilingBirch', 'CabinetBirchWood', 'VanDashWood'].includes(m.name)) {
+              sm.map = woodGrainTexture();
+              sm.roughness = 0.68;
+            }
+            if (m.name === 'CounterStone') {
+              sm.map = stoneTexture();
+              sm.roughness = 0.42;
+              sm.envMapIntensity = 0.35;
+            }
+          }
+        });
+      }
+    }
 
     // Apply creator's body logo decal (assets/textures/van_logo.png) cleanly onto the sage-green body panels
     const logoTex = new THREE.TextureLoader().load('assets/textures/van_logo.png');
@@ -233,63 +360,43 @@ export class CamperCabinSystem {
     this.waterStreamMesh.visible = false;
     vanRoot.add(this.waterStreamMesh);
 
-    // Live 3D Power Control Panel LCD overlay (mounted flush on -X face of PowerPanelScreen)
+    // 整合電源＋燈光觸控面板（Mo 2026-12-24：燈光顏色觸控整合進電源顯示，
+    // 不再兩個分離小面板）：單一深色邊框、單一螢幕，左半電力即時資訊、
+    // 右半燈光色盤與亮度；點面板開燈光調節彈窗。
+    const panel = CABIN_PACKAGE.panel;
+    this.lightTouchPanelGroup.name = 'IntegratedPowerLightPanel';
+    this.lightTouchPanelGroup.position.set(panel.x + 0.012, panel.y, panel.z);
+    const bezelMat = new THREE.MeshStandardMaterial({ color: '#18222c', roughness: 0.35, metalness: 0.45 });
+    const bezelMesh = new THREE.Mesh(new THREE.BoxGeometry(0.03, panel.height + 0.035, panel.width + 0.035), bezelMat);
+    bezelMesh.name = 'IntegratedPanelBezel';
+    this.lightTouchPanelGroup.add(bezelMesh);
+    this.touchPanelRimMat = new THREE.MeshStandardMaterial({
+      color: '#2e3a46', emissive: new THREE.Color(DEFAULT_CABIN_LIGHT_COLOR),
+      emissiveIntensity: 0.5, roughness: 0.3, metalness: 0.3,
+    });
+    const rimMesh = new THREE.Mesh(new THREE.BoxGeometry(0.008, panel.height + 0.012, panel.width + 0.012), this.touchPanelRimMat);
+    rimMesh.position.set(-0.013, 0, 0);
+    rimMesh.name = 'IntegratedPanelRim';
+    this.lightTouchPanelGroup.add(rimMesh);
     this.powerCanvas = document.createElement('canvas');
-    this.powerCanvas.width = 512;
-    this.powerCanvas.height = 304;
+    this.powerCanvas.width = 768;
+    this.powerCanvas.height = 512;
     this.powerCtx = this.powerCanvas.getContext('2d');
     this.powerTex = new THREE.CanvasTexture(this.powerCanvas);
     this.powerTex.colorSpace = THREE.SRGBColorSpace;
     const powerScreenPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.265, 0.158),
+      new THREE.PlaneGeometry(panel.width, panel.height),
       new THREE.MeshBasicMaterial({ map: this.powerTex })
     );
-    // Facing -X into the cabin aisle
-    powerScreenPlane.position.set(0.825, 1.59, 0.88);
+    powerScreenPlane.position.set(-0.018, 0, 0);
     powerScreenPlane.rotation.y = -Math.PI / 2;
-    vanRoot.add(powerScreenPlane);
-
-    // Small glowing 3D Light Touch Panel mounted right beside the Power Control Panel (at Z = 0.682)
-    this.lightTouchPanelGroup.name = 'LightTouchPanel';
-    this.lightTouchPanelGroup.position.set(0.830, 1.59, 0.682);
-
-    const bezelMat = new THREE.MeshStandardMaterial({
-      color: '#1b232c',
-      roughness: 0.32,
-      metalness: 0.65,
-    });
-    const bezelMesh = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.126, 0.104), bezelMat);
-    bezelMesh.name = 'LightTouchPanelBezel';
-    this.lightTouchPanelGroup.add(bezelMesh);
-
-    this.touchPanelRimMat = new THREE.MeshStandardMaterial({
-      color: '#2e3a46',
-      emissive: new THREE.Color(DEFAULT_CABIN_LIGHT_COLOR),
-      emissiveIntensity: 0.85,
-      roughness: 0.25,
-      metalness: 0.4,
-    });
-    const rimMesh = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.114, 0.092), this.touchPanelRimMat);
-    rimMesh.position.set(-0.009, 0, 0);
-    rimMesh.name = 'LightTouchPanelRim';
-    this.lightTouchPanelGroup.add(rimMesh);
-
-    this.touchPanelCanvas = document.createElement('canvas');
-    this.touchPanelCanvas.width = 256;
-    this.touchPanelCanvas.height = 312;
-    this.touchPanelCtx = this.touchPanelCanvas.getContext('2d');
-    this.touchPanelTex = new THREE.CanvasTexture(this.touchPanelCanvas);
-    this.touchPanelTex.colorSpace = THREE.SRGBColorSpace;
-    const touchScreenPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.084, 0.104),
-      new THREE.MeshBasicMaterial({ map: this.touchPanelTex })
-    );
-    touchScreenPlane.position.set(-0.014, 0, 0);
-    touchScreenPlane.rotation.y = -Math.PI / 2;
-    touchScreenPlane.name = 'LightTouchPanelScreen';
-    this.lightTouchPanelGroup.add(touchScreenPlane);
-
+    powerScreenPlane.name = 'IntegratedPanelScreen';
+    this.lightTouchPanelGroup.add(powerScreenPlane);
     vanRoot.add(this.lightTouchPanelGroup);
+    // 舊分離觸控盤畫布保留欄位相容，內容併入整合面板繪製。
+    this.touchPanelCanvas = this.powerCanvas;
+    this.touchPanelCtx = this.powerCtx;
+    this.touchPanelTex = this.powerTex;
 
     // Live 3D TV/AV Screen overlay (mounted flush on -X face of TVScreen)
     this.tvCanvas = document.createElement('canvas');
@@ -304,9 +411,12 @@ export class CamperCabinSystem {
     );
     tvScreenPlane.position.set(0.81, 1.72, 1.32);
     tvScreenPlane.rotation.y = -Math.PI / 2;
+    tvScreenPlane.name = 'CabinTvScreen';
+    this.tvScreenPlane = tvScreenPlane;
     vanRoot.add(tvScreenPlane);
 
     this.buildLivingSleepingDecor();
+    this.buildCaptainSeats();
 
     this.drawPowerPanel();
     this.drawLightTouchPanel();
@@ -344,12 +454,12 @@ export class CamperCabinSystem {
     const g = new THREE.Group();
     g.name = 'LivingSleepingDecor';
 
-    const cream = '#e9dfc6';
-    const linen = '#efe6d0';
-    const sage = '#8fae94';
-    const sageDeep = '#6f8f74';
-    const terra = '#c96f4a';
-    const woodDark = '#8a6a42';
+    const cream = '#cdbb96';
+    const linen = '#dfd0ae';
+    const sage = '#63916f';
+    const sageDeep = '#4c7358';
+    const terra = '#b45a38';
+    const woodDark = '#6e4c2a';
 
     // --- 編織地毯：走道中央，暖陶土＋鼠尾草條紋，薄薄一片不絆腳 ---
     const rugCanvas = document.createElement('canvas');
@@ -357,7 +467,7 @@ export class CamperCabinSystem {
     rugCanvas.height = 320;
     const rctx = rugCanvas.getContext('2d');
     if (rctx) {
-      rctx.fillStyle = '#c98a5e';
+      rctx.fillStyle = '#a86a42';
       rctx.fillRect(0, 0, 256, 320);
       const stripes: [string, number, number][] = [
         ['#7fa07f', 24, 18],
@@ -416,9 +526,10 @@ export class CamperCabinSystem {
       g.add(leaf);
     }
 
-    // --- 雙層床：下鋪腳邊的折疊毯＋一本書，上鋪小靠枕 ---
-    g.add(this.box(0.60, 0.045, 0.28, this.stdMat(linen, 0.95), -0.51, 0.995, 0.95));
-    g.add(this.box(0.20, 0.015, 0.14, this.stdMat(sageDeep, 0.9), -0.51, 0.985, 1.72, 0.4));
+    // --- 雙層床：下鋪枕頭在車頭端、腳邊折疊毯在車尾端（躺向頭朝車頭）---
+    g.add(this.box(0.56, 0.09, 0.34, this.stdMat('#efe6d0', 0.95), -0.51, 1.005, 0.88));
+    g.add(this.box(0.60, 0.045, 0.28, this.stdMat(linen, 0.95), -0.51, 0.995, 1.86));
+    g.add(this.box(0.20, 0.015, 0.14, this.stdMat(sageDeep, 0.9), -0.51, 0.985, 1.55, 0.4));
     g.add(this.box(0.20, 0.11, 0.22, this.stdMat(terra, 0.95), -0.51, 1.68, 1.95, 0.2, 0.08));
 
     // --- 雙層床護欄收納袋：睡前放手機、書的小口袋（護欄走道側）---
@@ -453,7 +564,7 @@ export class CamperCabinSystem {
     g.add(this.pendantLight);
 
     // --- 雙層床床頭閱讀燈：左牆小燈臂＋燈罩＋暖光（下鋪枕頭上方）---
-    g.add(this.box(0.12, 0.02, 0.02, this.stdMat(woodDark, 0.5, 0.3), -0.83, 1.36, 2.02));
+    g.add(this.box(0.12, 0.02, 0.02, this.stdMat(woodDark, 0.5, 0.3), -0.83, 1.36, 0.82));
     this.readingShadeMat = new THREE.MeshStandardMaterial({
       color: linen,
       roughness: 0.85,
@@ -462,7 +573,7 @@ export class CamperCabinSystem {
       side: THREE.DoubleSide,
     });
     const rShade = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.065, 0.07, 16, 1, true), this.readingShadeMat);
-    rShade.position.set(-0.76, 1.31, 2.02);
+    rShade.position.set(-0.76, 1.31, 0.82);
     g.add(rShade);
     const rBulb = new THREE.Mesh(
       new THREE.SphereGeometry(0.022, 10, 8),
@@ -472,13 +583,169 @@ export class CamperCabinSystem {
         emissiveIntensity: 1.6,
       })
     );
-    rBulb.position.set(-0.76, 1.27, 2.02);
+    rBulb.position.set(-0.76, 1.27, 0.82);
     g.add(rBulb);
     this.readingLight = new THREE.PointLight(DEFAULT_CABIN_LIGHT_COLOR, 0, 1.7, 1.7);
-    this.readingLight.position.set(-0.70, 1.28, 2.0);
+    this.readingLight.position.set(-0.70, 1.28, 0.84);
     g.add(this.readingLight);
 
+
+
+    // 木紋由地板／天花／櫃體／餐桌邊框承擔；浴廁隔牆不加格柵，避免條紋搶眼。
+
+    // --- 器材歸位座（包裹定義）：床尾吉他立架＋滑門旁背包落地墊 ---
+    const gs = CABIN_PACKAGE.gearSlots.guitar;
+    const standMat = this.stdMat(woodDark, 0.55, 0.25);
+    g.add(this.box(0.46, 0.035, 0.24, standMat, gs.x, 0.545, gs.z));
+    for (const dx of [-0.16, 0.16]) {
+      g.add(this.box(0.035, 0.30, 0.035, standMat, gs.x + dx, 0.70, gs.z + 0.075));
+      g.add(this.box(0.035, 0.10, 0.035, standMat, gs.x + dx, 0.60, gs.z - 0.085));
+    }
+    g.add(this.box(0.38, 0.03, 0.03, standMat, gs.x, 0.84, gs.z + 0.075));
+    const bp = CABIN_PACKAGE.gearSlots.backpack;
+    g.add(this.box(0.52, 0.018, 0.42, this.stdMat(sageDeep, 0.95), bp.x, 0.535, bp.z));
+    g.add(this.box(0.46, 0.006, 0.36, this.stdMat(terra, 0.95), bp.x, 0.547, bp.z));
+
     this.vanRoot.add(g);
+  }
+
+
+  /** 正副駕駛椅優化：包覆座墊／腰靠／頭枕／扶手，副駕可旋轉面向餐桌。 */
+  private buildCaptainSeats(): void {
+    const fabric = new THREE.MeshStandardMaterial({ color: '#7fa38a', roughness: 0.92 });
+    const fabricDeep = new THREE.MeshStandardMaterial({ color: '#55755f', roughness: 0.92 });
+    const cream = new THREE.MeshStandardMaterial({ color: '#d8c8a6', roughness: 0.9 });
+    const metal = new THREE.MeshStandardMaterial({ color: '#aab3ba', roughness: 0.28, metalness: 0.85, envMapIntensity: 0.8 });
+    const dark = new THREE.MeshStandardMaterial({ color: '#333a40', roughness: 0.55, metalness: 0.4 });
+    const makeSeat = (swivel: boolean): THREE.Group => {
+      const g = new THREE.Group();
+      const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0) => {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(x, y, z); m.rotation.x = rx; m.rotation.z = rz;
+        m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
+      };
+      // 底座＋旋轉盤
+      add(new THREE.CylinderGeometry(0.20, 0.24, 0.07, 20), dark, 0, 0.53, 0);
+      add(new THREE.CylinderGeometry(0.13, 0.16, 0.16, 16), metal, 0, 0.63, 0);
+      if (swivel) add(new THREE.CylinderGeometry(0.19, 0.19, 0.035, 24), metal, 0, 0.70, 0);
+      // 座墊＋兩側包覆＋縫線
+      const cushion = add(new THREE.SphereGeometry(0.5, 20, 14), fabric, 0, 0.74, -0.02);
+      cushion.scale.set(0.56, 0.17, 0.58);
+      for (const sx of [-1, 1]) {
+        const bolster = add(new THREE.SphereGeometry(0.5, 16, 12), fabricDeep, sx * 0.25, 0.80, -0.02);
+        bolster.scale.set(0.16, 0.20, 0.55);
+        const arm = add(new THREE.SphereGeometry(0.5, 14, 10), cream, sx * 0.33, 0.98, 0.02);
+        arm.scale.set(0.11, 0.09, 0.52);
+        add(new THREE.BoxGeometry(0.035, 0.20, 0.035), metal, sx * 0.33, 0.86, 0.18);
+      }
+      for (const dz of [-0.16, 0.02, 0.18]) {
+        add(new THREE.BoxGeometry(0.42, 0.008, 0.014), cream, 0, 0.825, dz);
+      }
+      // 椅背＋腰靠＋頭枕（後傾一點，面朝 -Z）
+      const back = add(new THREE.SphereGeometry(0.5, 20, 16), fabric, 0, 1.14, 0.27, 0.14);
+      back.scale.set(0.56, 0.78, 0.20);
+      const lumbar = add(new THREE.SphereGeometry(0.5, 16, 12), fabricDeep, 0, 0.98, 0.16, 0.14);
+      lumbar.scale.set(0.44, 0.30, 0.16);
+      for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(0.014, 0.014, 0.16, 8), metal, sx * 0.09, 1.52, 0.34, 0.14);
+      const head = add(new THREE.SphereGeometry(0.5, 18, 12), cream, 0, 1.64, 0.36, 0.14);
+      head.scale.set(0.34, 0.24, 0.16);
+      if (swivel) {
+        // 旋轉釋放拉桿（座墊右側，紅色端頭一眼看懂可轉）
+        add(new THREE.BoxGeometry(0.16, 0.025, 0.035), metal, 0.34, 0.68, -0.18, 0, -0.15);
+        add(new THREE.SphereGeometry(0.032, 12, 8),
+          new THREE.MeshStandardMaterial({ color: '#c9553e', roughness: 0.5 }), 0.43, 0.66, -0.18);
+      }
+      return g;
+    };
+    const driver = makeSeat(false);
+    driver.position.set(-0.46, 0, -0.74);
+    driver.name = 'DriverCaptainSeat';
+    this.driverSeatGroup = driver;
+    this.vanRoot.add(driver);
+    this.passengerSeatGroup = makeSeat(true);
+    this.passengerSeatGroup.position.set(0.46, 0, -0.74);
+    this.passengerSeatGroup.name = 'PassengerSwivelSeat';
+    this.vanRoot.add(this.passengerSeatGroup);
+    // 餐桌椅優化：座墊滾邊＋靠背鈕扣＋桌邊木飾條
+    const trim = new THREE.MeshStandardMaterial({ color: '#8a5f36', roughness: 0.65, map: woodGrainTexture() });
+    const pipe = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.016, 8, 28),
+      new THREE.MeshStandardMaterial({ color: '#55755f', roughness: 0.9 }));
+    pipe.rotation.x = Math.PI / 2;
+    pipe.scale.set(0.62, 0.72, 1);
+    pipe.position.set(-0.63, 0.92, 0.12);
+    this.vanRoot.add(pipe);
+    for (const dz of [-0.02, 0.12, 0.26]) {
+      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8),
+        new THREE.MeshStandardMaterial({ color: '#55755f', roughness: 0.85 }));
+      btn.position.set(-0.74, 1.15, dz);
+      this.vanRoot.add(btn);
+    }
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.035, 0.035), trim);
+    edge.position.set(-0.28, 1.085, 0.48);
+    this.vanRoot.add(edge);
+    const edge2 = edge.clone();
+    edge2.position.z = -0.16;
+    this.vanRoot.add(edge2);
+  }
+
+  /**
+   * 車廂物件直接觸控命中盒（Mo 2026-12-24：電視觸控無法彈出、
+   * 副駕椅無法觸控轉後）：手指直接點在電視／副駕椅／床／餐桌等
+   * 物件上就要有反應，不能只靠白點瞄準＋情境鍵。命中盒比實體
+   * 略大，iPad 手指點得到；不可見、不擋畫面。
+   */
+  private buildCabinHitBoxes(): void {
+    if (this.cabinHitBoxes.length) return;
+    const defs: [CabinInteractionTarget['kind'], number, number, number, number, number, number][] = [
+      // kind, x, y, z, w, h, d
+      ['av_system', 0.81, 1.72, 1.32, 0.22, 0.56, 0.78],
+      ['passenger_seat', 0.46, 1.05, -0.74, 0.80, 1.35, 0.85],
+      ['driver_seat', -0.46, 1.05, -0.74, 0.80, 1.35, 0.85],
+      ['bunk_bed', -0.51, 1.05, 1.45, 0.90, 1.15, 1.55],
+      ['dinette_seat', -0.55, 0.95, 0.16, 0.70, 1.0, 0.95],
+      ['faucet', 0.68, 1.12, 1.13, 0.42, 0.55, 0.50],
+      ['exit_door', 0.95, 1.25, 0.25, 0.25, 1.6, 0.85],
+    ];
+    for (const [kind, x, y, z, w, h, d] of defs) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      mesh.position.set(x, y, z);
+      mesh.name = `CabinHit_${kind}`;
+      this.vanRoot.add(mesh);
+      this.cabinHitBoxes.push({ kind, mesh });
+    }
+  }
+
+  /** 直接點按車廂物件：回傳命中的互動種類（最近者優先），沒命中回 null。 */
+  public hitTestCabinObject(raycaster: THREE.Raycaster): CabinInteractionTarget['kind'] | null {
+    this.buildCabinHitBoxes();
+    this.vanRoot.updateMatrixWorld(true);
+    const targets: { kind: CabinInteractionTarget['kind']; obj: THREE.Object3D }[] = [
+      { kind: 'power_panel', obj: this.lightTouchPanelGroup },
+      ...this.cabinHitBoxes.map((b) => ({ kind: b.kind, obj: b.mesh as THREE.Object3D })),
+    ];
+    let best: { kind: CabinInteractionTarget['kind']; dist: number } | null = null;
+    for (const t of targets) {
+      const hits = raycaster.intersectObject(t.obj, true);
+      if (hits.length && hits[0].distance <= 3.4 && (!best || hits[0].distance < best.dist)) {
+        best = { kind: t.kind, dist: hits[0].distance };
+      }
+    }
+    return best?.kind ?? null;
+  }
+
+  /** 電力板顯示開關：初始關閉待機，觸控亮起彈出，關閉彈窗回待機。 */
+  public setPanelDisplayOn(on: boolean): void {
+    if (this.panelDisplayOn === on) { this.drawPowerPanel(); return; }
+    this.panelDisplayOn = on;
+    this.drawPowerPanel();
+  }
+
+  public togglePassengerSeat(): boolean {
+    this.passengerSeatFacingDinette = !this.passengerSeatFacingDinette;
+    return this.passengerSeatFacingDinette;
   }
 
   /** 坐到餐桌旁／起身。坐下時看向餐桌，眼睛高度降到 1.28 m。 */
@@ -497,6 +764,24 @@ export class CamperCabinSystem {
     this.seatedAtDinette = false;
   }
 
+  /** 躺下／起身（下鋪）。躺下時鏡頭移到枕頭位置，第三人稱看得到人躺著。 */
+  public toggleBunkLie(): boolean {
+    this.lyingOnBunk = !this.lyingOnBunk;
+    this.seatedAtDinette = false;
+    if (this.lyingOnBunk) {
+      this.localX = CABIN_PACKAGE.bunk.eye.x;
+      this.localZ = CABIN_PACKAGE.bunk.eye.z;
+      this.localYaw = Math.PI; // 頭朝車頭躺，視線朝腳的方向（車尾）
+      this.localPitch = 0.14;
+    } else {
+      this.localX = 0.05;
+      this.localZ = 1.35;
+      this.localYaw = Math.PI * 0.75;
+      this.localPitch = -0.06;
+    }
+    return this.lyingOnBunk;
+  }
+
   /** 側滑門開度 0（關）～1（全開），main 用來等門開到位再進出車廂。 */
   public get slidingDoorAlpha(): number {
     return this.doorOpenAlpha;
@@ -504,6 +789,7 @@ export class CamperCabinSystem {
 
   public enterCabin(): void {
     this.seatedAtDinette = false;
+    this.lyingOnBunk = false;
     this.localX = 0.08;
     this.localZ = 0.02;
     // Look straight down the cozy cabin aisle (+Z) so bunk bed (left), power panel, kitchenette, TV & wet bath (right) all frame cleanly!
@@ -610,48 +896,21 @@ export class CamperCabinSystem {
     nightFactor: number,
     shouldOpenDoor: boolean
   ): void {
-    // 1. Roof Solar Power Generation driven by real-time sun elevation & weather transmittance
-    if (solarFactor < 0.025 || nightFactor > 0.88) {
-      this.power.solarWatts = 0;
-      this.power.solarStatus = '夜間停止發電';
-    } else {
-      const microRipple = 1.0 + Math.sin(elapsed * 0.65) * 0.03;
-      const watts = Math.max(0, Math.round(solarFactor * 320 * microRipple));
-      this.power.solarWatts = watts;
-
-      if (watts === 0) {
-        this.power.solarStatus = '夜間停止發電';
-      } else if (weather === 'rain') {
-        this.power.solarStatus = '細雨微弱充電';
-      } else if (weather === 'cloudy') {
-        this.power.solarStatus = '多雲降載充電';
-      } else if (weather === 'mist') {
-        this.power.solarStatus = '薄霧微光充電';
-      } else if (watts >= 240) {
-        this.power.solarStatus = '正午高效充電中';
-      } else if (watts >= 120) {
-        this.power.solarStatus = '晴朗穩定充電中';
-      } else {
-        this.power.solarStatus = '斜陽微光充電中';
-      }
-    }
-
-    // 2. Electrical load & battery charge/drain simulation
-    let load = 4; // Standby inverter / BMS draw
-    if (this.power.interiorLightOn) {
-      load += Math.round(8 + 20 * this.power.interiorLightBrightness);
-    }
-    if (this.power.avPowerOn) load += 58;
-    if (this.power.faucetOn) load += 18;
-    load += Math.max(0, Math.round(this.vehicleLoadWatts));
-    this.power.loadWatts = load;
-
-    const netWatts = this.power.solarWatts - this.power.loadWatts + (this.power.shorePowerOn ? 240 : 0);
-    if (this.power.shorePowerOn) {
-      this.power.solarStatus = '營地電源樁供電中';
-    }
-    // Scaled time rate so players can see the battery percentage respond meaningfully while playing
-    const deltaPct = (netWatts / 240) * dt * 0.65;
+    // 1+2. 電力包裹模型：太陽能即時發電／負載明細／淨功率／預估（單一來源）
+    const reading = computeCabinPower({
+      solarFactor, weather, nightFactor, elapsed,
+      interiorLightOn: this.power.interiorLightOn,
+      interiorLightBrightness: this.power.interiorLightBrightness,
+      avPowerOn: this.power.avPowerOn, faucetOn: this.power.faucetOn,
+      vehicleLoadWatts: this.vehicleLoadWatts,
+      shorePowerOn: this.power.shorePowerOn,
+      batteryPercent: this.power.batteryPercent,
+    });
+    this.powerReading = reading;
+    this.power.solarWatts = reading.solarWatts;
+    this.power.solarStatus = reading.solarStatus;
+    this.power.loadWatts = reading.loadWatts;
+    const deltaPct = (reading.netWatts / 240) * dt * 0.65;
     this.power.batteryPercent = THREE.MathUtils.clamp(this.power.batteryPercent + deltaPct, 0, 100);
 
     // Faucet running slowly drains the fresh-water tank; empty tank shuts the pump off
@@ -679,9 +938,9 @@ export class CamperCabinSystem {
     this.cabinFillLight.color.copy(this.tmpLightColor);
 
     if (this.power.interiorLightOn) {
-      const nightBoost = 1.0 + nightFactor * 0.52;
-      this.cabinLight.intensity = (0.75 + b * 6.4) * nightBoost;
-      this.cabinFillLight.intensity = (0.35 + b * 2.55) * nightBoost;
+      const nightBoost = 1.0 + nightFactor * 0.30;
+      this.cabinLight.intensity = (0.30 + b * 2.5) * nightBoost;
+      this.cabinFillLight.intensity = (0.14 + b * 0.95) * nightBoost;
     } else {
       this.cabinLight.intensity = 0.22;
       this.cabinFillLight.intensity = 0.08;
@@ -690,11 +949,11 @@ export class CamperCabinSystem {
     // 客廳／睡覺區暖光：吊燈＋床頭閱讀燈跟著電源面板的車內照明
     // （開關、顏色、亮度）一起連動；晚上自動再亮一點，白天柔和不刺眼。
     if (this.power.interiorLightOn) {
-      const nightBoost = 1.0 + nightFactor * 0.55;
+      const nightBoost = 1.0 + nightFactor * 0.30;
       this.pendantLight.color.copy(this.tmpLightColor);
       this.readingLight.color.copy(this.tmpLightColor);
-      this.pendantLight.intensity = (0.25 + b * 1.15) * nightBoost;
-      this.readingLight.intensity = (0.18 + b * 0.85) * nightBoost;
+      this.pendantLight.intensity = (0.12 + b * 0.55) * nightBoost;
+      this.readingLight.intensity = (0.09 + b * 0.42) * nightBoost;
       this.pendantShadeMat.emissive.copy(this.tmpLightColor);
       this.pendantShadeMat.emissiveIntensity = 0.25 + b * 1.1;
       this.readingShadeMat.emissive.copy(this.tmpLightColor);
@@ -711,7 +970,7 @@ export class CamperCabinSystem {
     if (this.cabinLampMat) {
       if (this.power.interiorLightOn) {
         this.cabinLampMat.emissive.copy(this.tmpLightColor);
-        this.cabinLampMat.emissiveIntensity = 0.35 + b * 2.65;
+        this.cabinLampMat.emissiveIntensity = 0.18 + b * 1.15;
       } else {
         this.cabinLampMat.emissive.set('#2a241d');
         this.cabinLampMat.emissiveIntensity = 0.1;
@@ -721,9 +980,11 @@ export class CamperCabinSystem {
     // Subtle breathing glow on the 3D light touch panel rim
     const rimPulse = 0.72 + Math.sin(elapsed * 2.4) * 0.18;
     this.touchPanelRimMat.emissive.copy(this.tmpLightColor);
-    this.touchPanelRimMat.emissiveIntensity = this.power.interiorLightOn
-      ? (0.45 + b * 0.85) * rimPulse
-      : 0.22;
+    this.touchPanelRimMat.emissiveIntensity = !this.panelDisplayOn
+      ? 0.10 // 電力板待機：邊框微光提示可觸控，不亮整片
+      : this.power.interiorLightOn
+        ? (0.45 + b * 0.85) * rimPulse
+        : 0.22;
 
     if (this.avLedMat) {
       this.avLedMat.emissive.set(this.power.avPowerOn ? '#56f09e' : '#cc3a2b');
@@ -735,6 +996,13 @@ export class CamperCabinSystem {
     if (this.power.faucetOn) {
       const pulse = 0.88 + Math.sin(elapsed * 24) * 0.14;
       this.waterStreamMesh.scale.set(pulse, 1, pulse);
+    }
+
+    // 副駕旋轉座椅平滑轉向餐桌／轉回前方
+    {
+      const targetYaw = this.passengerSeatFacingDinette ? 2.45 : 0;
+      this.passengerSeatYaw = THREE.MathUtils.lerp(this.passengerSeatYaw, targetYaw, Math.min(1, dt * 3.2));
+      this.passengerSeatGroup.rotation.y = this.passengerSeatYaw;
     }
 
     // 4. Sliding Door smooth animation
@@ -761,7 +1029,61 @@ export class CamperCabinSystem {
     }
   }
 
-  public updateCabinWalk(dt: number, input: CabinWalkInput, camera: THREE.PerspectiveCamera): void {
+  public updateCabinWalk(dt: number, input: CabinWalkInput, camera: THREE.PerspectiveCamera, third = false): void {
+    if (this.lyingOnBunk) {
+      this.vanRoot.updateMatrixWorld(true);
+      const eye = CABIN_PACKAGE.bunk.eye;
+      const camLocal = third ? CABIN_PACKAGE.bunk.thirdCamera : eye;
+      this.tmpWorldPos.set(camLocal.x, camLocal.y, camLocal.z).applyMatrix4(this.vanRoot.matrixWorld);
+      camera.position.copy(this.tmpWorldPos);
+      if (third) {
+        this.tmpTargetPos.set(CABIN_PACKAGE.bunk.centerX, CABIN_PACKAGE.bunk.mattressY + 0.15, 1.35)
+          .applyMatrix4(this.vanRoot.matrixWorld);
+        camera.lookAt(this.tmpTargetPos);
+      } else {
+        this.tmpLookDir.set(
+          -Math.sin(this.localYaw) * Math.cos(this.localPitch),
+          Math.sin(this.localPitch),
+          -Math.cos(this.localYaw) * Math.cos(this.localPitch)
+        );
+        this.tmpLookDir.applyQuaternion(this.vanRoot.quaternion);
+        this.tmpTargetPos.copy(this.tmpWorldPos).addScaledVector(this.tmpLookDir, 6);
+        camera.lookAt(this.tmpTargetPos);
+      }
+      return;
+    }
+    // 第三人稱（Mo 2026-12-24：視角切換很多時候沒有作用）：車廂也要
+    // 真的拉到人物身後看得到人，不能跟第一人稱同一畫面。躺床第三人稱
+    // 在上方分支；坐餐桌／站立走動在這裡處理，鏡頭夾在車廂內不穿牆。
+    if (third && !this.lyingOnBunk) {
+      const px = this.seatedAtDinette ? -0.42 : this.localX;
+      const pz = this.seatedAtDinette ? 0.18 : this.localZ;
+      const back = 1.55;
+      const camX = THREE.MathUtils.clamp(px + Math.sin(this.localYaw) * back, -0.72, 0.72);
+      const camZ = THREE.MathUtils.clamp(pz + Math.cos(this.localYaw) * back, -1.18, 2.18);
+      this.vanRoot.updateMatrixWorld(true);
+      this.tmpWorldPos.set(camX, 1.98, camZ).applyMatrix4(this.vanRoot.matrixWorld);
+      camera.position.copy(this.tmpWorldPos);
+      this.tmpTargetPos.set(px, this.seatedAtDinette ? 1.05 : 1.25, pz)
+        .applyMatrix4(this.vanRoot.matrixWorld);
+      camera.lookAt(this.tmpTargetPos);
+      // 第三人稱仍可走動（坐著推搖桿起身的規則在下方第一人稱分支，
+      // 這裡先處理移動再回來畫面，避免切視角就不能走）
+      if (this.seatedAtDinette) {
+        if (Math.abs(input.forward) > 0.12 || Math.abs(input.right) > 0.12) this.seatedAtDinette = false;
+        return;
+      }
+      const ws = 1.65;
+      const fx = -Math.sin(this.localYaw), fz = -Math.cos(this.localYaw);
+      const rx = Math.cos(this.localYaw), rz = -Math.sin(this.localYaw);
+      let mx2 = fx * input.forward + rx * input.right;
+      let mz2 = fz * input.forward + rz * input.right;
+      const len2 = Math.hypot(mx2, mz2);
+      if (len2 > 1) { mx2 /= len2; mz2 /= len2; }
+      this.localX = THREE.MathUtils.clamp(this.localX + mx2 * ws * dt, -0.14, 0.36);
+      this.localZ = THREE.MathUtils.clamp(this.localZ + mz2 * ws * dt, -0.22, 1.54);
+      return;
+    }
     // 坐到餐桌旁時：推搖桿／按方向鍵就起身；不動時留在座位，眼睛高度 1.28 m。
     if (this.seatedAtDinette) {
       if (Math.abs(input.forward) > 0.12 || Math.abs(input.right) > 0.12) {
@@ -818,6 +1140,26 @@ export class CamperCabinSystem {
   }
 
   /**
+   * 觸控電視／電源面板時（Mo 2026-12-24）：站到螢幕正前方走道，
+   * 第一人稱視角正對螢幕中間操作，不用自己轉頭找螢幕。
+   * 躺床／坐餐桌時不搬人，只把視線轉向螢幕中間。
+   */
+  public focusScreen(kind: 'panel' | 'tv'): void {
+    const target = kind === 'panel'
+      ? { x: CABIN_PACKAGE.panel.x, y: CABIN_PACKAGE.panel.y, z: CABIN_PACKAGE.panel.z }
+      : { x: 0.81, y: 1.72, z: 1.32 };
+    if (!this.lyingOnBunk && !this.seatedAtDinette) {
+      this.localX = 0.16;
+      this.localZ = THREE.MathUtils.clamp(target.z, -0.22, 1.54);
+    }
+    const eyeY = this.lyingOnBunk ? CABIN_PACKAGE.bunk.eye.y : this.seatedAtDinette ? 1.28 : 1.66;
+    const dx = target.x - this.localX;
+    const dz = target.z - this.localZ;
+    this.localYaw = Math.atan2(-dx, -dz);
+    this.localPitch = Math.atan2(target.y - eyeY, Math.max(0.2, Math.hypot(dx, dz)));
+  }
+
+  /**
    * Determines which interior appliance or door the player is looking at / standing near inside the cabin.
    */
   public findCabinTarget(): CabinInteractionTarget | null {
@@ -825,57 +1167,52 @@ export class CamperCabinSystem {
     if (this.seatedAtDinette) {
       return { kind: 'dinette_seat', label: '按 E 從餐桌旁起身' };
     }
+    if (this.lyingOnBunk) {
+      return { kind: 'bunk_bed', label: '按 E 從雙層床起身' };
+    }
 
     const lookX = -Math.sin(this.localYaw);
     const lookZ = -Math.cos(this.localYaw);
 
-    const scoreSpot = (tx: number, tz: number, maxDist: number): number => {
+    const scoreSpot = (tx: number, tz: number, maxDist: number, minDot = 0.86): number => {
       const dx = tx - this.localX;
       const dz = tz - this.localZ;
       const d = Math.hypot(dx, dz);
       if (d > maxDist) return -1;
       const dot = d > 0.01 ? (dx * lookX + dz * lookZ) / d : 1;
       // 白點要真的指到設備才顯示指令（2026-12-11 Mo 回報判定太鬆）：
-      // 以前 dot 0.35（約 70° 錐角）指在附近就跳指令，現在收緊到
-      // dot 0.86（約 31°），指到設備方向才出現，不被旁邊設備搶走。
-      if (dot < 0.86) return -1;
+      // 一般設備 dot 0.86（約 31°）；但電視／電力板／副駕椅在走道
+      // 側邊，站走道正看前方時 dot 只有約 0.7，0.86 永遠指不到
+      // （Mo 2026-12-24 電視觸控無法彈出、副駕椅無法轉），這三個
+      // 放寬到 0.5 並靠分數競爭，不被旁邊設備搶走。
+      if (dot < minDot) return -1;
       return dot * 2.0 - d * 0.45;
     };
 
     const candidates: { score: number; target: CabinInteractionTarget }[] = [];
 
-    // 1. Small RGB Light Touch Panel right beside the Power Control Panel (X = 0.83, Z = 0.665)
-    const sTouch = scoreSpot(0.83, 0.665, 1.45);
-    if (sTouch > 0) {
-      candidates.push({
-        score: sTouch + 0.19,
-        target: {
-          kind: 'light_touch_panel',
-          label: '車內燈光觸控盤 • 點擊或按 E 開啟圓形色盤，調節車內燈光亮度與顏色',
-        },
-      });
-    }
-
-    // 2. Power Control Panel (X = 0.83, Z = 0.88)
-    const sPower = scoreSpot(0.83, 0.88, 1.45);
+    // 1. 整合電源＋燈光面板（包裹定義位置）
+    const sPower = scoreSpot(CABIN_PACKAGE.panel.x, CABIN_PACKAGE.panel.z, 1.9, 0.5);
     if (sPower > 0) {
       candidates.push({
         score: sPower + 0.15,
         target: {
           kind: 'power_panel',
-          label: `電力控制面板（太陽能 ${this.power.solarWatts}W / ${Math.round(this.power.batteryPercent)}%）• 按 E 切換照明 • 按 F 切換視聽`,
+          label: this.panelDisplayOn
+            ? `整合電源燈光面板（太陽能 ${this.power.solarWatts}W・淨功率 ${this.powerReading?.netWatts ?? 0}W・電池 ${Math.round(this.power.batteryPercent)}%）• 按 E 調燈光顏色亮度`
+            : '電力板待機中 • 按 E 觸控開啟電力／燈光面板',
         },
       });
     }
 
     // 3. AV Entertainment System (X = 0.81, Z = 1.32)
-    const sAV = scoreSpot(0.81, 1.32, 1.5);
+    const sAV = scoreSpot(0.81, 1.32, 2.1, 0.5);
     if (sAV > 0) {
       candidates.push({
-        score: sAV,
+        score: sAV + 0.2, // 電視在水龍頭上方，白點指電視不能被水龍頭搶走
         target: {
           kind: 'av_system',
-          label: this.power.avPowerOn ? '按 E 關閉車內視聽設備（電視與音響）' : '按 E 開啟車內視聽設備（電視與音響）',
+          label: this.power.avPowerOn ? '按 E 開車內電視（CarPlay 音樂／收音機／導航・YouTube）' : '按 E 開啟車內電視（CarPlay・YouTube）',
         },
       });
     }
@@ -899,7 +1236,7 @@ export class CamperCabinSystem {
         score: sBed,
         target: {
           kind: 'bunk_bed',
-          label: '按 E 在雙層床小憩片刻（切換至下一個天色）',
+          label: '按 E 躺上雙層床小憩（人躺下・切換至下一個天色）',
         },
       });
     }
@@ -912,6 +1249,20 @@ export class CamperCabinSystem {
         target: {
           kind: 'driver_seat',
           label: '按 E 坐上露營車駕駛座',
+        },
+      });
+    }
+
+    // 6b. Passenger Swivel Seat (X = 0.46, Z = -0.74)：點擊轉向餐桌
+    const sPass = scoreSpot(0.46, -0.74, 2.3, 0.5);
+    if (sPass > 0) {
+      candidates.push({
+        score: sPass + 0.3,
+        target: {
+          kind: 'passenger_seat',
+          label: this.passengerSeatFacingDinette
+            ? '按 E 把副駕駛椅轉回前方'
+            : '按 E 旋轉副駕駛椅，轉向面向餐桌',
         },
       });
     }
@@ -945,161 +1296,146 @@ export class CamperCabinSystem {
     return candidates[0].target;
   }
 
+  /** 整合面板繪製：左電力即時資訊、右燈光色盤（單一螢幕）。 */
   private drawPowerPanel(): void {
     const ctx = this.powerCtx;
     if (!ctx) return;
     const w = this.powerCanvas.width;
     const h = this.powerCanvas.height;
-
-    // Dark backlit marine/RV control panel background
-    ctx.fillStyle = '#0e1720';
+    // 電力板初始關閉（Mo 2026-12-24）：待機黑屏，只留微光電源圖示
+    // 與觸控提示；觸控後才亮起完整電力資訊並彈出調節窗。
+    if (!this.panelDisplayOn) {
+      ctx.fillStyle = '#070b10';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(90,120,150,0.35)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(7, 7, w - 14, h - 14);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(150,190,220,0.55)';
+      ctx.font = '64px sans-serif';
+      ctx.fillText('⏻', w / 2, h / 2 - 6);
+      ctx.fillStyle = 'rgba(160,185,210,0.75)';
+      ctx.font = 'bold 30px sans-serif';
+      ctx.fillText('電力板待機中', w / 2, h / 2 + 52);
+      ctx.fillStyle = 'rgba(130,155,180,0.65)';
+      ctx.font = '24px sans-serif';
+      ctx.fillText('觸控開啟電力／燈光面板', w / 2, h / 2 + 94);
+      ctx.textAlign = 'left';
+      this.powerTex.needsUpdate = true;
+      return;
+    }
+    const r = this.powerReading;
+    const net = r?.netWatts ?? (this.power.solarWatts - this.power.loadWatts);
+    ctx.fillStyle = '#0d1620';
     ctx.fillRect(0, 0, w, h);
-
-    // Subtle border
     ctx.strokeStyle = '#3c5a6e';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.lineWidth = 5;
+    ctx.strokeRect(7, 7, w - 14, h - 14);
+    ctx.strokeStyle = 'rgba(120,160,190,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(492, 18); ctx.lineTo(492, h - 18); ctx.stroke();
 
-    // Header
+    // 左：電力
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#f4c26b';
-    ctx.font = 'bold 26px sans-serif';
-    ctx.fillText('☀ 太陽能電力控制面板', 26, 48);
-
-    // Solar generation status
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillText('☀ 太陽能電力', 28, 52);
     const charging = this.power.solarWatts > 0;
     ctx.fillStyle = charging ? '#6ef2a8' : '#8ea4ba';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText(`+${this.power.solarWatts} W`, 26, 102);
-
+    ctx.font = 'bold 52px sans-serif';
+    ctx.fillText(`+${this.power.solarWatts} W`, 28, 118);
     ctx.fillStyle = charging ? '#c8f5db' : '#9eb0c4';
-    ctx.font = '21px sans-serif';
-    ctx.fillText(this.power.solarStatus, 185, 98);
-
-    // Load readout
+    ctx.font = '24px sans-serif';
+    ctx.fillText(this.power.solarStatus, 252, 112);
+    ctx.fillStyle = net >= 0 ? '#6ef2a8' : '#f2b880';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.fillText(`淨功率 ${net >= 0 ? '+' : ''}${net} W`, 28, 162);
+    ctx.fillStyle = '#dce8f2';
+    ctx.font = '23px sans-serif';
+    ctx.fillText(r?.etaLabel ?? '', 252, 160);
+    // 負載明細
+    ctx.font = '22px sans-serif';
+    const parts = (r?.breakdown ?? []).map((b) => `${b.label} ${b.watts}W`).join('・');
     ctx.fillStyle = '#f2b880';
+    ctx.fillText(`負載 -${this.power.loadWatts} W`, 28, 200);
+    ctx.fillStyle = '#aebfd2';
     ctx.font = '20px sans-serif';
-    ctx.fillText(`耗電負載：-${this.power.loadWatts} W`, 26, 138);
-
-    // Battery Bar (+ fresh-water tank level, same panel style)
+    ctx.fillText(parts, 28, 230);
+    // 電池＋清水
     const pct = Math.round(this.power.batteryPercent);
     const waterPct = Math.round(this.power.waterPercent);
     ctx.fillStyle = '#dce8f2';
-    ctx.font = 'bold 24px sans-serif';
-    ctx.fillText(`電池電量：${pct}%  •  清水：${waterPct}%`, 26, 182);
-
-    const barX = 26;
-    const barY = 196;
-    const barW = w - 52;
-    const barH = 30;
-    ctx.fillStyle = '#1b2b38';
-    ctx.fillRect(barX, barY, barW, barH);
-    ctx.strokeStyle = '#5a7d96';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(barX, barY, barW, barH);
-
-    const fillW = Math.max(0, ((barW - 6) * pct) / 100);
+    ctx.font = 'bold 27px sans-serif';
+    ctx.fillText(`電池 ${pct}%（${CABIN_PACKAGE.power.batteryKwh} kWh）・清水 ${waterPct}%`, 28, 278);
+    const barX = 28, barY = 292, barW = 436, barH = 34;
+    ctx.fillStyle = '#1b2b38'; ctx.fillRect(barX, barY, barW, barH);
+    ctx.strokeStyle = '#5a7d96'; ctx.lineWidth = 2; ctx.strokeRect(barX, barY, barW, barH);
     ctx.fillStyle = pct > 45 ? '#52e092' : pct > 20 ? '#f4b860' : '#ef5b4c';
-    ctx.fillRect(barX + 3, barY + 3, fillW, barH - 6);
-
-    // Appliance switch status pills at bottom
+    ctx.fillRect(barX + 3, barY + 3, Math.max(0, (barW - 6) * pct / 100), barH - 6);
+    // 設備開關
     const pills: [string, boolean][] = [
-      ['車內照明', this.power.interiorLightOn],
-      ['視聽設備', this.power.avPowerOn],
-      ['流理水泵', this.power.faucetOn],
+      ['車內燈', this.power.interiorLightOn],
+      ['視聽', this.power.avPowerOn],
+      ['水泵', this.power.faucetOn],
+      ['市電', this.power.shorePowerOn],
     ];
     pills.forEach(([label, on], i) => {
-      const px = 26 + i * 158;
-      const py = 244;
-      ctx.fillStyle = on ? 'rgba(82, 224, 146, 0.24)' : 'rgba(130, 145, 160, 0.16)';
-      ctx.fillRect(px, py, 146, 38);
-      ctx.strokeStyle = on ? '#52e092' : '#506070';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(px, py, 146, 38);
+      const px = 28 + i * 112, py = 352;
+      ctx.fillStyle = on ? 'rgba(82,224,146,0.24)' : 'rgba(130,145,160,0.16)';
+      ctx.fillRect(px, py, 102, 44);
+      ctx.strokeStyle = on ? '#52e092' : '#506070'; ctx.lineWidth = 2;
+      ctx.strokeRect(px, py, 102, 44);
       ctx.fillStyle = on ? '#b8ffd6' : '#96a8b8';
-      ctx.font = 'bold 19px sans-serif';
-      ctx.fillText(`${label}: ${on ? '開' : '關'}`, px + 14, py + 26);
+      ctx.font = 'bold 21px sans-serif';
+      ctx.fillText(`${label}${on ? '開' : '關'}`, px + 12, py + 30);
     });
+    ctx.fillStyle = '#8ea4ba';
+    ctx.font = '20px sans-serif';
+    ctx.fillText('點面板調燈光顏色與亮度', 28, 448);
 
-    this.powerTex.needsUpdate = true;
-  }
-
-  private drawLightTouchPanel(): void {
-    const ctx = this.touchPanelCtx;
-    if (!ctx) return;
-    const w = this.touchPanelCanvas.width;
-    const h = this.touchPanelCanvas.height;
-
-    // Dark glass touch panel background
-    ctx.fillStyle = '#0d141c';
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle glowing border matching current light color
-    const activeColor = this.power.interiorLightOn ? this.power.interiorLightColor : '#4c5c6c';
-    ctx.strokeStyle = activeColor;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
-
-    // Header label
+    // 右：燈光色盤
+    const cx = 630, cy = 205, outerR = 92, innerR = 54;
     ctx.fillStyle = '#f4e6cf';
-    ctx.font = 'bold 26px sans-serif';
+    ctx.font = 'bold 28px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('車內燈光', w / 2, 46);
-
-    // Mini rainbow color-wheel ring
-    const cx = w / 2;
-    const cy = 148;
-    const outerR = 72;
-    const innerR = 42;
-    const segs = 36;
-    for (let i = 0; i < segs; i++) {
-      const a0 = (i / segs) * Math.PI * 2;
-      const a1 = ((i + 1.08) / segs) * Math.PI * 2;
+    ctx.fillText('車內燈光', cx, 52);
+    for (let i = 0; i < 36; i++) {
+      const a0 = i / 36 * Math.PI * 2;
+      const a1 = (i + 1.08) / 36 * Math.PI * 2;
       ctx.beginPath();
       ctx.arc(cx, cy, outerR, a0, a1);
       ctx.arc(cx, cy, innerR, a1, a0, true);
       ctx.closePath();
-      ctx.fillStyle = `hsl(${(i / segs) * 360}, 92%, ${this.power.interiorLightOn ? 62 : 34}%)`;
+      ctx.fillStyle = `hsl(${i / 36 * 360}, 88%, ${this.power.interiorLightOn ? 58 : 30}%)`;
       ctx.fill();
     }
-
-    // Center active color preview orb
     ctx.beginPath();
-    ctx.arc(cx, cy, innerR - 7, 0, Math.PI * 2);
+    ctx.arc(cx, cy, innerR - 8, 0, Math.PI * 2);
     ctx.fillStyle = this.power.interiorLightOn ? this.power.interiorLightColor : '#25303b';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // Subtle bulb glyph in center
-    ctx.fillStyle = this.power.interiorLightOn ? 'rgba(24, 18, 12, 0.78)' : '#8fa2b5';
-    ctx.font = 'bold 24px sans-serif';
-    ctx.fillText(this.power.interiorLightOn ? '☀' : '⏻', cx, cy + 9);
-
-    // Brightness bar at bottom
-    const pct = Math.round(this.power.interiorLightBrightness * 100);
-    const barX = 28;
-    const barY = 244;
-    const barW = w - 56;
-    const barH = 18;
-    ctx.fillStyle = '#1b2835';
-    ctx.fillRect(barX, barY, barW, barH);
-    ctx.strokeStyle = '#536c82';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(barX, barY, barW, barH);
-
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = this.power.interiorLightOn ? 'rgba(24,18,12,0.78)' : '#8fa2b5';
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillText(this.power.interiorLightOn ? '☀' : '⏻', cx, cy + 11);
+    const bpct = Math.round(this.power.interiorLightBrightness * 100);
+    const bx = 540, by = 352, bw = 180, bh = 20;
+    ctx.fillStyle = '#1b2835'; ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = '#536c82'; ctx.lineWidth = 2; ctx.strokeRect(bx, by, bw, bh);
     if (this.power.interiorLightOn) {
       ctx.fillStyle = this.power.interiorLightColor;
-      ctx.fillRect(barX + 2, barY + 2, Math.max(4, (barW - 4) * this.power.interiorLightBrightness), barH - 4);
+      ctx.fillRect(bx + 2, by + 2, Math.max(4, (bw - 4) * this.power.interiorLightBrightness), bh - 4);
     }
-
     ctx.fillStyle = this.power.interiorLightOn ? '#dce8f4' : '#7f92a6';
-    ctx.font = 'bold 21px sans-serif';
-    ctx.fillText(this.power.interiorLightOn ? `亮度 ${pct}%` : '燈光已關', cx, 292);
+    ctx.font = 'bold 24px sans-serif';
+    ctx.fillText(this.power.interiorLightOn ? `亮度 ${bpct}%` : '燈光已關', cx, 416);
     ctx.textAlign = 'left';
-
-    this.touchPanelTex.needsUpdate = true;
+    this.powerTex.needsUpdate = true;
   }
+
+  private drawLightTouchPanel(): void {
+    this.drawPowerPanel();
+  }
+
 
   private drawTVScreen(elapsed: number): void {
     const ctx = this.tvCtx;
@@ -1158,7 +1494,7 @@ export class CamperCabinSystem {
     ctx.fillRect(18, 16, 300, 38);
     ctx.fillStyle = '#ffe4a8';
     ctx.font = 'bold 21px sans-serif';
-    ctx.fillText('♪ 自由海岸電台 • 露營輕音樂', 30, 42);
+    ctx.fillText('📺 車內電視 • YouTube／CarPlay 娛樂', 30, 42);
 
     this.tvTex.needsUpdate = true;
   }

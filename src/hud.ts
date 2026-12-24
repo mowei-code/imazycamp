@@ -233,6 +233,7 @@ export class CampHUD {
   private btnToggleBottomEl: HTMLButtonElement | null = null;
   private hudHidden = false;
   private lastJourneyStage: GameState['journeyStage'] = 'none';
+  private lastMode: GameState['mode'] = 'walking';
   private inputMode: 'touch' | 'desktop' = 'desktop';
   private inputSource: 'auto' | 'manual' = 'auto';
   private btnAudioEl: HTMLButtonElement;
@@ -634,19 +635,34 @@ export class CampHUD {
     // 底部物件／裝備選單是到營地才選擇置放用的（Mo 2026-12-13）：
     // 客廳、車庫、公路都自動消失，右邊 ▽ 下選單開關也到營地才出現，
     // 畫面不亂；車庫只靠白點指器材出取用指令，點了直接放上車。
+    // 車廂／帳篷內底部列永遠顯示（Mo 2026-12-24：下面一整排帶上車
+    // 設備清單按鈕還是沒有出現）：以前只看旅程階段，在車庫進車廂
+    // 階段還是 garage，整條底部列被藏掉；露營地步行 arrived 本來就顯示。
     document.body.classList.toggle(
       'journey-before-camp',
-      state.journeyStage === 'sofa' ||
-        state.journeyStage === 'living' ||
-        state.journeyStage === 'garage' ||
-        state.journeyStage === 'highway' ||
-        state.journeyStage === 'returning' ||
-        state.journeyStage === 'returned'
+      state.mode !== 'cabin' &&
+        state.mode !== 'tent' &&
+        (state.journeyStage === 'sofa' ||
+          state.journeyStage === 'living' ||
+          state.journeyStage === 'garage' ||
+          state.journeyStage === 'highway' ||
+          state.journeyStage === 'returning' ||
+          state.journeyStage === 'returned')
     );
+    // 進車廂／帳篷就展開底部列，不被先前收起狀態卡住
+    if ((state.mode === 'cabin' || state.mode === 'tent') && this.lastMode !== state.mode) {
+      this.setBottomCollapsed(false);
+    }
     if (state.journeyStage === 'arrived' && this.lastJourneyStage !== 'arrived') {
       this.setBottomCollapsed(false);
     }
+    // 從車廂出來到露營地（Mo 2026-12-24）：設備選單橫條必須恢復展開，
+    // 不被先前收起狀態卡住；營地內自己點 ▽ 收起仍尊重他的選擇。
+    if (state.journeyStage === 'arrived' && this.lastMode === 'cabin' && state.mode !== 'cabin') {
+      this.setBottomCollapsed(false);
+    }
     this.lastJourneyStage = state.journeyStage;
+    this.lastMode = state.mode;
 
     setText(this.locationEl, state.locationName);
     setText(this.woodEl, String(state.firewood));
@@ -679,12 +695,16 @@ export class CampHUD {
       this.reticleEl.classList.add('hud-hidden');
     } else if (state.mode === 'cabin') {
       setText(this.modeEl, '車廂內裝探索');
-      this.btnCamEl.style.display = 'none';
+      // 視角轉換恰好一顆在功能面板（Mo 2026-12-24：車廂裡不見了要恢復）：
+      // 車廂也要能切第一／第三人稱，不能藏起來。
+      this.btnCamEl.style.display = 'inline-flex';
+      setText(this.btnCamEl, '👁 切換視角');
       this.reticleEl.classList.remove('hud-hidden');
       this.reticleEl.classList.toggle('interactive', Boolean(promptText));
     } else if (state.mode === 'tent') {
       setText(this.modeEl, '⛺ 帳篷裡休憩');
-      this.btnCamEl.style.display = 'none';
+      this.btnCamEl.style.display = 'inline-flex';
+      setText(this.btnCamEl, '👁 切換視角');
       this.reticleEl.classList.remove('hud-hidden');
       this.reticleEl.classList.toggle('interactive', Boolean(promptText));
     } else if (state.mode === 'sitting') {
@@ -835,7 +855,7 @@ export class CampHUD {
           : state.mode === 'biking'
           ? 'biking'
           : state.mode === 'cabin'
-            ? `cabin:${state.cabinPower.interiorLightOn ? 1 : 0}:${state.cabinPower.avPowerOn ? 1 : 0}:${state.cabinPower.faucetOn ? 1 : 0}`
+            ? `cabin:${state.cabinPower.interiorLightOn ? 1 : 0}:${state.cabinPower.avPowerOn ? 1 : 0}:${state.cabinPower.faucetOn ? 1 : 0}:${state.journeyStage}:${state.journeyLoaded.join(',')}`
             : state.mode === 'tent'
               ? `tent:${state.tentLightOn ? 1 : 0}:${state.tentPadPlaced ? 1 : 0}`
               : state.selectedGear === 'guitar'
@@ -1295,6 +1315,20 @@ export class CampHUD {
         btn.className = `gear-slot${item.active ? ' active' : ''}`;
         btn.innerHTML = `<span class="gear-key">${item.key}</span><span class="gear-label">${item.label}</span>`;
         btn.addEventListener('click', item.onClick);
+        this.bottomBarEl.appendChild(btn);
+      }
+      // 帶上車設備清單（Mo 2026-12-24）：車廂底部接著一整排這次
+      // 帶上車的設備按鈕，跟露營地步行底部列同一份清單；還沒裝車
+      // 時顯示全部器材預覽，點了會提示到營地才能擺放，不會沒反應。
+      const gearSlots = JOURNEY_ITEMS
+        .filter((item) => item.gear !== null)
+        .filter((item) => state.journeyLoaded.length === 0 || state.journeyLoaded.includes(item.id));
+      for (const item of gearSlots) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gear-slot';
+        btn.innerHTML = `<span class="gear-key">${item.icon}</span><span class="gear-label">${item.label}</span>`;
+        btn.addEventListener('click', () => this.callbacks.onSelectGear(item.gear!));
         this.bottomBarEl.appendChild(btn);
       }
       return;

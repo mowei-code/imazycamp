@@ -92,7 +92,7 @@ export class CabinLightPanelUI {
   private currentBrightness = 0.85;
   private currentOn = true;
 
-  private readonly wheelCssSize = 212;
+  private readonly wheelCssSize = 168; // 第一人稱電源觸控螢幕不要太大、不蓋滿（Mo 2026-12-24）
 
   constructor(callbacks: LightPanelCallbacks) {
     this.callbacks = callbacks;

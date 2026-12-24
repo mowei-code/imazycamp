@@ -30,7 +30,7 @@ import { RiggedFigure, type RigPoseTargets, solveKnee2D } from './figureDetails'
 export type HeroGender = 'man' | 'woman';
 export type HeroPose =
   | 'stand' | 'walk' | 'run' | 'drive' | 'passenger' | 'sit'
-  | 'shop' | 'coffee' | 'guitar' | 'remote' | 'pano' | 'wave';
+  | 'shop' | 'coffee' | 'guitar' | 'remote' | 'pano' | 'wave' | 'lie';
 
 const MINT = 0x6fae9c;
 const MINT_DARK = 0x4f8a7a;
@@ -701,7 +701,7 @@ export class HeroFigure {
     this.panoStick.visible = pose === 'pano';
     this.guitar.visible = pose === 'guitar';
     if (this.crossbodyGroup) {
-      this.crossbodyGroup.visible = pose !== 'drive' && pose !== 'passenger';
+      this.crossbodyGroup.visible = pose !== 'drive' && pose !== 'passenger' && pose !== 'lie';
     }
     if (!rig || !this.rigGroup) return;
     // 模型內建動畫：站／走／跑／開車／副駕／坐椅／揮手。
@@ -714,6 +714,7 @@ export class HeroFigure {
       drive: ['Drive car', 0.55, -0.47, -0.02],
       passenger: ['Sit (passenger)', 0.8, -0.4, -0.02],
       wave: ['Wave', 1, 0, 0],
+      lie: ['Idle', 0.35, 0, 0], // 躺姿由 placeLying 旋轉整身，呼吸微動
     };
     const clip = clips[pose];
     if (clip && rig.playClip(clip[0], this.lastDt, clip[1])) {
@@ -795,8 +796,26 @@ export class HeroFigure {
 
   public placeAt(x: number, y: number, z: number, yaw: number): void {
     this.root.position.set(x, y, z);
-    this.root.rotation.y = yaw;
+    this.root.rotation.order = 'XYZ';
+    this.root.rotation.set(0, yaw, 0);
+    this.root.scale.setScalar(1);
     this.root.visible = true;
+    this.applyOutfitVisibility();
+  }
+
+  /**
+   * 躺下：原點在腳（車尾端）、頭朝 -Z（車頭）仰躺（雙層床下鋪）。
+   * Mo 2026-12-24：舊版頭朝車尾伸出床外，換方向躺；床長約 1.35m
+   * 比身高短，躺姿縮到 0.8 倍，頭腳都落在床面內不伸出去。
+   */
+  public placeLying(x: number, y: number, z: number, yaw: number): void {
+    this.root.position.set(x, y, z);
+    this.root.rotation.order = 'YXZ';
+    this.root.rotation.set(-Math.PI / 2, yaw, 0);
+    this.root.scale.setScalar(0.8);
+    this.root.visible = true;
+    const bp = this.outfitGroups.get('backpack');
+    if (bp) for (const g of bp) g.visible = false;
   }
 
   public hide(): void {

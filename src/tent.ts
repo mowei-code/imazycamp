@@ -365,12 +365,12 @@ export class TentInterior {
    * 坐著時推搖桿／按方向鍵就起身；走動限制在帳篷本地範圍內，不會穿出帳篷布；
    * 鐘型帳篷中間有帳桿，靠近會被輕輕推開。
    */
-  public updateTentWalk(dt: number, input: TentWalkInput, camera: THREE.PerspectiveCamera): void {
+  public updateTentWalk(dt: number, input: TentWalkInput, camera: THREE.PerspectiveCamera, third = false): void {
     if (this.seated) {
       if (Math.abs(input.forward) > 0.12 || Math.abs(input.right) > 0.12) {
         this.seated = false;
       } else {
-        this.applyCamera(camera, 0.85);
+        this.applyCamera(camera, 0.85, third);
         return;
       }
     }
@@ -398,11 +398,35 @@ export class TentInterior {
         this.localZ = (this.localZ / d) * L.poleRadius;
       }
     }
-    this.applyCamera(camera, L.eyeHeight);
+    this.applyCamera(camera, L.eyeHeight, third);
   }
 
-  private applyCamera(camera: THREE.PerspectiveCamera, eyeHeight: number): void {
+  /** 玩家在帳篷內的世界座標＋世界朝向（第三人稱放人物用）。 */
+  public playerWorld(): { x: number; y: number; z: number; yaw: number } {
     this.tentGroup.updateMatrixWorld(true);
+    const v = new THREE.Vector3(this.localX, 0, this.localZ).applyMatrix4(this.tentGroup.matrixWorld);
+    const q = new THREE.Quaternion();
+    this.tentGroup.getWorldQuaternion(q);
+    const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+    return { x: v.x, y: v.y, z: v.z, yaw: e.y + this.localYaw };
+  }
+
+  private applyCamera(camera: THREE.PerspectiveCamera, eyeHeight: number, third = false): void {
+    this.tentGroup.updateMatrixWorld(true);
+    // 第三人稱（Mo 2026-12-24 視角切換常無作用）：帳篷裡也要拉到
+    // 人物身後看得到人，鏡頭夾在帳篷範圍內不穿布。
+    if (third) {
+      const L = this.layout;
+      const camX = THREE.MathUtils.clamp(this.localX + Math.sin(this.localYaw) * 1.45, -L.halfW + 0.15, L.halfW - 0.15);
+      const camZ = THREE.MathUtils.clamp(this.localZ + Math.cos(this.localYaw) * 1.45, -L.halfD + 0.15, L.halfD - 0.15);
+      this.tmpWorldPos.set(camX, Math.min(L.height - 0.18, eyeHeight + 0.55), camZ)
+        .applyMatrix4(this.tentGroup.matrixWorld);
+      camera.position.copy(this.tmpWorldPos);
+      this.tmpTargetPos.set(this.localX, eyeHeight - 0.25, this.localZ)
+        .applyMatrix4(this.tentGroup.matrixWorld);
+      camera.lookAt(this.tmpTargetPos);
+      return;
+    }
     this.tmpWorldPos.set(this.localX, eyeHeight, this.localZ).applyMatrix4(this.tentGroup.matrixWorld);
     camera.position.copy(this.tmpWorldPos);
     this.tmpLookDir.set(
