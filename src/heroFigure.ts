@@ -29,7 +29,7 @@ import { RiggedFigure, type RigPoseTargets, solveKnee2D } from './figureDetails'
 
 export type HeroGender = 'man' | 'woman';
 export type HeroPose =
-  | 'stand' | 'walk' | 'run' | 'drive' | 'passenger' | 'sit'
+  | 'stand' | 'walk' | 'run' | 'drive' | 'passenger' | 'sit' | 'sitLow'
   | 'shop' | 'coffee' | 'guitar' | 'remote' | 'pano' | 'wave' | 'lie';
 
 const MINT = 0x6fae9c;
@@ -703,6 +703,16 @@ export class HeroFigure {
     if (this.crossbodyGroup) {
       this.crossbodyGroup.visible = pose !== 'drive' && pose !== 'passenger' && pose !== 'lie';
     }
+    // 坐下／開車／躺下時背包卸下（Mo 2026-12-24 人物穿物體）：
+    // 背著大背包坐沙發，背包必然插進靠墊／椅背，看起來整個人
+    // 被家具吞掉。站立／走動／購物才背著。
+    const bp = this.outfitGroups.get('backpack');
+    if (bp) {
+      const showBp = this.outfit.has('backpack') &&
+        pose !== 'sit' && pose !== 'sitLow' && pose !== 'coffee' &&
+        pose !== 'drive' && pose !== 'passenger' && pose !== 'lie';
+      for (const g of bp) g.visible = showBp;
+    }
     if (!rig || !this.rigGroup) return;
     // 模型內建動畫：站／走／跑／開車／副駕／坐椅／揮手。
     // 坐姿原點約定是椅面中心，動畫原點在地面，offset 換算回來：
@@ -729,18 +739,33 @@ export class HeroFigure {
     const hipHW = rig.hipHalfWidth;
     let lean = 0;
     if (pose === 'sit') {
-      // 沙發／椅子坐姿 IK：臀部貼椅面、背不插椅背、雙手放膝上
-      lean = 0.04;
-      t.hip.set(0, 0.1, 0.02);
-      t.footL.set(-hipHW - 0.02, -0.42, -0.4);
-      t.footR.set(hipHW + 0.02, -0.42, -0.4);
-      t.handL.set(-0.17, 0.22, -0.34);
-      t.handR.set(0.17, 0.22, -0.34);
+      // 沙發／椅子坐姿 IK（Mo 2026-12-24 截圖：腳掌穿出沙發正面）：
+      // 原點約定＝椅面下 0.48m（臀 +0.10 貼椅面）。舊腳掌只在原點
+      // 前 0.40m，沙發座深 1.08m 時小腿／腳掌整段埋進沙發底座，
+      // 鞋尖從正面穿出來。腳掌前移到 0.54m、小腿在椅面前緣外
+      // 垂下、腳踝離地 0.08m（與站姿一致，鞋底貼地不埋地板），
+      // 雙手放膝上（膝約在前 0.48m），軀幹直立背靠靠墊不前傾。
+      lean = 0.0;
+      t.hip.set(0, 0.1, 0.05);
+      t.footL.set(-hipHW - 0.02, -0.4, -0.54);
+      t.footR.set(hipHW + 0.02, -0.4, -0.54);
+      t.handL.set(-0.17, 0.24, -0.44);
+      t.handR.set(0.17, 0.24, -0.44);
+    } else if (pose === 'sitLow') {
+      // 低椅坐姿（帳篷充氣椅，椅面僅 0.26m）：原點約定＝椅面下
+      // 0.16m，臀 +0.10 貼椅面，雙腿向前伸直放鬆，腳踝離地
+      // 0.08m。用一般 sit 會把腳埋進地板、臀陷進椅子。
+      lean = 0.02;
+      t.hip.set(0, 0.1, 0.04);
+      t.footL.set(-hipHW - 0.03, -0.08, -0.66);
+      t.footR.set(hipHW + 0.03, -0.08, -0.66);
+      t.handL.set(-0.2, 0.16, -0.3);
+      t.handR.set(0.2, 0.16, -0.3);
     } else if (pose === 'coffee') {
       lean = 0.1;
       t.hip.set(0, 0.1, 0.03);
-      t.footL.set(-hipHW - 0.03, -0.44, -0.38);
-      t.footR.set(hipHW + 0.03, -0.44, -0.38);
+      t.footL.set(-hipHW - 0.03, -0.44, -0.46);
+      t.footR.set(hipHW + 0.03, -0.44, -0.46);
       t.handL.set(-0.07, 0.52, -0.42); // 手抬到檯面上，不埋進檯面木板
       t.handR.set(0.07, 0.52, -0.42);
       this.cup.position.set(0, 0.55, -0.44); // 杯底落在檯面頂

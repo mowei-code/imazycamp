@@ -6887,8 +6887,9 @@ async function bootstrap(): Promise<void> {
     if (state.mode === 'tent') {
       if (third && currentTent) {
         const pw = currentTent.interior.playerWorld();
-        hero.placeAt(pw.x, pw.y, pw.z, pw.yaw);
-        hero.update(dt, currentTent.interior.seated ? 'sit' : 'stand');
+        // 充氣椅椅面僅0.26m：低椅坐姿原點抬0.16，臀貼椅面、腳不埋地板
+        hero.placeAt(pw.x, pw.y + (currentTent.interior.seated ? 0.16 : 0), pw.z, pw.yaw);
+        hero.update(dt, currentTent.interior.seated ? 'sitLow' : 'stand');
       } else hero.hide();
       companion.hide();
       companionInit = false;
@@ -6954,7 +6955,7 @@ async function bootstrap(): Promise<void> {
     if (journey.stage === 'sofa') {
       // 兩人各坐一張座墊中心（±0.88），不擠在兩墊接縫被抱枕包住
       heroX = SOFA_POS.x - 0.88;
-      heroZ = 3.45;
+      heroZ = 3.42; // 臀在座墊中段、腳掌（前0.54）落在沙發前緣外地板
     }
     let cafeCompanionZ: number | null = null;
     if (atCafeBar || action === 'coffee') {
@@ -6981,7 +6982,7 @@ async function bootstrap(): Promise<void> {
     // 無障礙的一側、移動走子步進碰撞沿牆滑開、卡住自動繞行，
     // 永遠不穿桌椅牆壁貨架車輛樹木建築。
     if (journey.stage === 'sofa') {
-      companion.placeAt(SOFA_POS.x + 0.88, camping.y + 0.48, 3.45, SOFA_POS.yaw);
+      companion.placeAt(SOFA_POS.x + 0.88, camping.y + 0.48, 3.42, SOFA_POS.yaw);
       companion.update(dt, 'sit');
       companionInit = false;
     } else if (cafeCompanionZ !== null) {

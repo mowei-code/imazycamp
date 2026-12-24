@@ -2470,30 +2470,36 @@ export class JourneySystem {
     // 座高 0.58m（2026-12-18 Mo：第三人稱兩人被沙發包住）——
     // 原座墊頂 0.92m 太高、坐姿臀部陷進座墊 0.4m；整座比例
     // 降到真實沙發高度，臀貼座墊、腳掌落地、背靠靠墊不包人。
-    roundedBox(sofa, 3.85, 0.42, 1.32, 0, 0.28, 0, 0x5f9e8f, { material: sofaDarkMat, radius: 0.12 });
+    // 座深改真實比例（Mo 2026-12-24 截圖腳穿沙發正面）：舊底座深
+    // 1.32m／座墊深 1.08m 遠超真沙發，坐下小腿必然埋進底座。
+    // 底座深 1.14m、座墊深 0.94m，椅面前緣退到 z≈3.0，腳掌
+    // （坐姿前移 0.54m）落在椅面前方地板，背仍靠得到靠墊。
+    roundedBox(sofa, 3.85, 0.42, 1.14, 0, 0.28, 0.04, 0x5f9e8f, { material: sofaDarkMat, radius: 0.12 });
     roundedBox(sofa, 3.85, 1.0, 0.38, 0, 0.78, 0.55, 0x548c7e, { material: sofaDarkMat, radius: 0.14 });
     for (const side of [-1, 1]) {
-      roundedBox(sofa, 0.48, 0.75, 1.38, side * 1.92, 0.55, 0, 0x548c7e, { material: sofaDarkMat, radius: 0.16 });
+      roundedBox(sofa, 0.48, 0.75, 1.24, side * 1.92, 0.55, 0.04, 0x548c7e, { material: sofaDarkMat, radius: 0.16 });
       cyl(sofa, 0.045, 0.065, 0.22, side * 1.72, 0.08, -0.48, 0x4e3018, { material: darkWoodMat });
       cyl(sofa, 0.045, 0.065, 0.22, side * 1.72, 0.08, 0.48, 0x4e3018, { material: darkWoodMat });
     }
     for (const x of [-0.88, 0.88]) {
-      roundedBox(sofa, 1.62, 0.24, 1.08, x, 0.46, -0.05, 0x74b3a2, { material: sofaMat, radius: 0.11 });
-      roundedBox(sofa, 1.58, 0.72, 0.26, x, 0.88, 0.36, 0x6cab9c, { material: sofaMat, radius: 0.12, rx: -0.08 });
-      tubeBetween(sofa, new THREE.Vector3(x - 0.76, 0.57, -0.57), new THREE.Vector3(x + 0.76, 0.57, -0.57), 0.012, 0x3f7467, { cast: false });
-      for (const bx of [-0.42, 0, 0.42]) sphere(sofa, 0.035, x + bx, 0.92, 0.215, 0x3f7467, { sz: 0.35, cast: false });
+      roundedBox(sofa, 1.62, 0.24, 0.94, x, 0.46, 0.0, 0x74b3a2, { material: sofaMat, radius: 0.11 });
+      roundedBox(sofa, 1.58, 0.72, 0.26, x, 0.88, 0.33, 0x6cab9c, { material: sofaMat, radius: 0.12, rx: -0.08 });
+      tubeBetween(sofa, new THREE.Vector3(x - 0.76, 0.57, -0.46), new THREE.Vector3(x + 0.76, 0.57, -0.46), 0.012, 0x3f7467, { cast: false });
+      for (const bx of [-0.42, 0, 0.42]) sphere(sofa, 0.035, x + bx, 0.92, 0.185, 0x3f7467, { sz: 0.35, cast: false });
     }
-    const pillow1 = roundedBox(sofa, 0.6, 0.6, 0.2, -1.42, 0.82, 0.32, 0xf2c14e, {
-      material: texMat(fabricTexture('#e9b84a', 'rgba(255,255,255,0.2)', [5, 5]), 0.98), radius: 0.14, rz: 0.13, rx: -0.1,
+    // 抱枕靠扶手放、毯子搭扶手外側：兩人各坐座墊中心（±0.88）時
+    // 抱枕／毯子在身體外側，不包住人、不與肩背重疊（Mo 穿物體）。
+    const pillow1 = roundedBox(sofa, 0.52, 0.52, 0.18, -1.52, 0.8, 0.3, 0xf2c14e, {
+      material: texMat(fabricTexture('#e9b84a', 'rgba(255,255,255,0.2)', [5, 5]), 0.98), radius: 0.13, rz: 0.13, rx: -0.1,
     });
-    const pillow2 = roundedBox(sofa, 0.58, 0.58, 0.2, 1.44, 0.8, 0.32, 0xe8834f, {
-      material: texMat(fabricTexture('#d97742', 'rgba(255,255,255,0.18)', [5, 5]), 0.98), radius: 0.14, rz: -0.1, rx: -0.08,
+    const pillow2 = roundedBox(sofa, 0.5, 0.5, 0.18, 1.52, 0.78, 0.3, 0xe8834f, {
+      material: texMat(fabricTexture('#d97742', 'rgba(255,255,255,0.18)', [5, 5]), 0.98), radius: 0.13, rz: -0.1, rx: -0.08,
     });
     pillow1.castShadow = pillow2.castShadow = true;
     const throwMat = texMat(fabricTexture('#c8553d', 'rgba(255,240,210,0.22)', [6, 3]), 0.99);
-    roundedBox(sofa, 0.78, 0.09, 1.15, -1.55, 0.66, -0.08, 0xc8553d, { material: throwMat, radius: 0.035, rz: 0.04 });
-    roundedBox(sofa, 0.78, 0.55, 0.08, -1.55, 0.4, -0.62, 0xc8553d, { material: throwMat, radius: 0.03 });
-    for (let i = 0; i < 7; i++) box(sofa, 0.035, 0.16, 0.015, -1.86 + i * 0.1, 0.24, -0.66, 0xf2d492, { cast: false });
+    roundedBox(sofa, 0.56, 0.08, 0.95, -1.92, 0.95, 0.0, 0xc8553d, { material: throwMat, radius: 0.035, rz: 0.04 });
+    roundedBox(sofa, 0.08, 0.5, 0.85, -2.18, 0.68, 0.0, 0xc8553d, { material: throwMat, radius: 0.03 });
+    for (let i = 0; i < 7; i++) box(sofa, 0.015, 0.14, 0.035, -2.2, 0.38, -0.36 + i * 0.12, 0xf2d492, { cast: false });
     g.add(sofa);
 
     // 茶几：木紋桌面、下層板、錐形桌腳、咖啡、書與遙控器
@@ -6225,7 +6231,7 @@ export class JourneySystem {
       obs.push({ x, z, radius, label });
 
     // 客廳家具（牆面由 clampWalker 擋，家具用 OBB）
-    box(HOME_CENTER.x, 3.55, 2.15, 0.72, '沙發');
+    box(HOME_CENTER.x, 3.58, 2.15, 0.6, '沙發'); // 對齊淺座深幾何（前緣 z≈2.98）
     box(HOME_CENTER.x, 1.55, 1.1, 0.56, '茶几');
     box(HOME_CENTER.x - 3.6, -4.62, 1.35, 0.3, '電視櫃');
     box(HOME_CENTER.x - 6.22, 1.75, 0.3, 1.4, '書架');
