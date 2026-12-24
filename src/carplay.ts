@@ -201,11 +201,18 @@ export interface CarPlayOverlayCallbacks {
   onPowerOff: () => void;
   /** 手機遙控器按電源開啟時（不開大面板，只亮車上小螢幕）。 */
   onPowerOn?: () => void;
+  /** 車內電視娛樂模式的 YouTube 鍵：跳出 YouTube 播放視窗（Mo 2026-12-24）。 */
+  onYouTube?: () => void;
 }
 
 const STYLE = `
 #carplay-overlay{position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;background:rgba(5,10,16,.38);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
 #carplay-overlay.open{display:flex}
+#carplay-overlay.entertainment{background:rgba(5,10,16,.18);backdrop-filter:none;-webkit-backdrop-filter:none}
+#carplay-overlay.entertainment .cp-panel{width:min(680px,88vw);max-height:82vh}
+#carplay-overlay.entertainment [data-page="control"],#carplay-overlay.entertainment [data-page="autopilot"]{display:none}
+#carplay-overlay [data-cp="youtube"]{display:none}
+#carplay-overlay.entertainment [data-cp="youtube"]{display:block;background:#c81e1e;color:#fff}
 .cp-panel{width:min(940px,95vw);max-height:94vh;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y;display:grid;grid-template-columns:104px minmax(0,1fr);gap:18px;background:rgba(13,18,27,.94);border:1px solid rgba(255,255,255,.18);border-radius:28px;padding:22px;color:#f4f7fb;box-shadow:0 28px 80px rgba(0,0,0,.55)}
 .cp-rail{display:flex;flex-direction:column;gap:12px}
 .cp-time{font-size:28px;font-weight:800;line-height:1}
@@ -743,6 +750,7 @@ export class CarPlayOverlayUI {
           <button class="cp-navbtn" data-page="music">♫<br>音樂</button>
           <button class="cp-navbtn" data-page="radio">📻<br>收音機</button>
           <button class="cp-navbtn" data-page="nav">🧭<br>導航</button>
+          <button class="cp-navbtn" data-cp="youtube">▶<br>YouTube</button>
           <button class="cp-navbtn" data-page="control">🚐<br>車控</button>
           <button class="cp-navbtn" data-page="autopilot">🤖<br>自動駕駛</button>
           <button class="cp-navbtn" data-cp="poweroff">⏻<br>電源</button>
@@ -914,6 +922,7 @@ export class CarPlayOverlayUI {
   }
 
   public open(page: CarPlayOverlayPage, state: CarPlayOverlayState): void {
+    this.root.classList.remove('entertainment');
     this.page = page;
     this.root.classList.add('open');
     this.update(state);
@@ -925,6 +934,23 @@ export class CarPlayOverlayUI {
 
   public close(): void {
     this.root.classList.remove('open');
+    this.root.classList.remove('entertainment');
+  }
+
+  /** 車內電視模式（Mo 2026-12-24）：CarPlay 功能全放，只拿掉車控與自動駕駛，
+   *  另加 YouTube 播放選擇鍵；面板不蓋滿畫面。 */
+  public openEntertainment(page: 'music' | 'radio' | 'nav', state: CarPlayOverlayState): void {
+    this.page = page;
+    this.root.classList.add('entertainment');
+    this.root.classList.add('open');
+    this.update(state);
+    this.renderPage();
+    const panel = this.root.querySelector<HTMLElement>('.cp-panel');
+    if (panel) panel.scrollTop = 0;
+  }
+
+  public isEntertainmentOpen(): boolean {
+    return this.isOpen() && this.root.classList.contains('entertainment');
   }
 
   public update(state: CarPlayOverlayState): void {
@@ -1704,7 +1730,9 @@ export class CarPlayOverlayUI {
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-page]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.page = btn.dataset.page as CarPlayOverlayPage | 'radio';
+        const pg = btn.dataset.page as CarPlayOverlayPage | 'radio';
+        if (this.root.classList.contains('entertainment') && (pg === 'control' || pg === 'autopilot')) return;
+        this.page = pg;
         this.renderPage();
       });
     });
@@ -1740,6 +1768,7 @@ export class CarPlayOverlayUI {
     on('return', () => this.callbacks.onClose());
     on('poweroff', () => this.callbacks.onPowerOff());
     on('remote', () => this.openRemote());
+    on('youtube', () => this.callbacks.onYouTube?.());
     on('pay-parking', () => this.callbacks.onPayParking());
     on('remote-close', () => this.closeRemoteModal());
     on('remote-fallback', () => {

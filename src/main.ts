@@ -8,6 +8,7 @@ import { CamperCabinSystem } from './cabin';
 import { CampingController, TENT_STYLE_LABELS, type InteractionTarget, type PlacedCampfire, type PlacedChair, type PlacedCoffeeStation, type PlacedCookingStation, type PlacedTent } from './camping';
 import { CampHUD } from './hud';
 import { CabinLightPanelUI } from './lightPanel';
+import { CabinTvUI } from './cabinTv';
 import { CarPlayOverlayUI, CARPLAY_TRACKS, initCarPlayRemoteMode, nearbyParkingText, type CarPlayOverlayPage, type CarPlayOverlayState, type AutopilotOverlayState } from './carplay';
 import { AUTOPILOT_SPEEDS, autopilotStep, pointAtArc, routeArcLengths, trimRouteToVehicle, type AutopilotRoute, type AutopilotSpeedMode, type RoutePoint, type RouteStop } from './autopilot';
 import { setTouchGamepadForMode } from './platform';
@@ -465,6 +466,11 @@ async function bootstrap(): Promise<void> {
   };
 
   const selectGear = (gear: GearType) => {
+    if (state.mode === 'cabin' || state.mode === 'tent') {
+      // 車廂底部帶上車設備清單點了要有反應（Mo 2026-12-24）
+      hud.showToast('這是帶上車的設備清單 — 走出車廂到露營地，點底部設備就能擺放使用', 2400);
+      return;
+    }
     if (state.mode !== 'walking' && state.mode !== 'sitting') return;
     // 出門準備中裝備還在貨架上／車上，抵達營地後裝備欄才照舊可用
     if (journey.isActive() && gear !== 'none') {
@@ -4096,8 +4102,18 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  // 觸控電視／電源面板（Mo 2026-12-24）：切第一人稱、站到螢幕正前方，
+  // 螢幕置於畫面中間操作；關閉後維持第一人稱，要第三人稱用功能面板視角鍵。
+  const focusCabinScreen = (kind: 'panel' | 'tv'): void => {
+    state.cameraView = 'first';
+    cabin.focusScreen(kind);
+  };
+
   const openLightPanel = () => {
     if (state.screen !== 'playing' || state.mode !== 'cabin') return;
+    // 電力板初始關閉待機，觸控後才亮起並彈出（Mo 2026-12-24）
+    cabin.setPanelDisplayOn(true);
+    focusCabinScreen('panel');
     // Cleanly release pointer lock & active input drags so the user can freely drag the color wheel
     if (document.pointerLockElement && document.exitPointerLock) {
       try {
@@ -4117,6 +4133,7 @@ async function bootstrap(): Promise<void> {
   const closeLightPanel = () => {
     if (!lightPanel.isOpen()) return;
     lightPanel.close();
+    cabin.setPanelDisplayOn(false); // 關閉彈窗回待機黑屏
     audio.playSwitchClick();
   };
 
@@ -4353,6 +4370,8 @@ async function bootstrap(): Promise<void> {
     };
   };
 
+  // 電視 CarPlay 的 YouTube 鍵跳播放視窗；播放窗在下方建立，先留轉接函式。
+  let openYouTubeWindow: () => void = () => {};
   const carplayUI = new CarPlayOverlayUI({
     onToggleHeadlights: () => { audio.unlock(); toggleHeadlights(); carplayUI.update(getCarPlayState()); },
     onToggleInteriorLight: () => { audio.unlock(); toggleCabinLight(); carplayUI.update(getCarPlayState()); },
@@ -4418,6 +4437,7 @@ async function bootstrap(): Promise<void> {
     },
     onPayParking: () => { audio.unlock(); if (payCurrentParking()) carplayUI.update(getCarPlayState()); },
     onClose: () => { carplayUI.close(); audio.playSwitchClick(); },
+    onYouTube: () => openYouTubeWindow(),
     onPowerOff: () => {
       carplayUI.close();
       van.setCarPlayPower(false);
@@ -4474,17 +4494,60 @@ async function bootstrap(): Promise<void> {
       parkingAlertText: nearbyParkingText(nearbyParkingAlert()),
     });
     syncAutopilotVisuals();
-    if (carplayUI.isOpen() && state.mode !== 'driving' && state.mode !== 'passenger') carplayUI.close();
+    if (carplayUI.isOpen() && state.mode !== 'driving' && state.mode !== 'passenger' && !(state.mode === 'cabin' && carplayUI.isEntertainmentOpen())) carplayUI.close();
     // 手機遙控器連著時，即使大面板關著也要持續同步狀態給手機。
     if (carplayUI.isOpen() || carplayUI.isRemoteConnected()) {
       carplayUI.update(getCarPlayState());
     }
   };
 
+  // 車內電視（Mo 2026-12-24 澄清）：觸控電視切第一人稱、螢幕置中，
+  // 開 CarPlay 功能（音樂／收音機・Podcast／導航／電源／遙控器），
+  // 只拿掉車控與自動駕駛；另加 YouTube 播放選擇鍵，點了才跳播放視窗。
+  const openCabinEntertainment = (page: 'music' | 'radio' | 'nav'): void => {
+    if (state.mode !== 'cabin') return;
+    focusCabinScreen('tv');
+    van.setCarPlayPower(true);
+    van.setCarPlayPage(page === 'music' ? 'music' : 'home');
+    carplayUI.openEntertainment(page, getCarPlayState());
+    audio.playSwitchClick();
+  };
+  const cabinTv = new CabinTvUI({
+    onOpenCarPlayEntertainment: openCabinEntertainment,
+    onPowerOff: () => { if (cabin.power.avPowerOn) toggleCabinAV(); },
+    onClose: () => audio.playSwitchClick(),
+  });
+  const openCabinTv = (): void => {
+    if (state.mode !== 'cabin') return;
+    if (!cabin.power.avPowerOn && !cabin.toggleAV()) {
+      hud.showToast('電池電量太低，電視開不起來 — 先充電或接營地電源', 2200);
+      return;
+    }
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try { document.exitPointerLock(); } catch { /* ignore */ }
+    }
+    keys.clear();
+    isDraggingLook = false;
+    lookPointerId = null;
+    touchControls.resetInputs();
+    openCabinEntertainment('music');
+    hud.showToast('車內電視已開啟 — CarPlay 音樂／收音機／導航，點 YouTube 鍵看網路視頻', 2400);
+  };
+
+  // CarPlay 裡的 YouTube 鍵：跳出播放視窗（選影片／貼連結），關窗回電視 CarPlay。
+  openYouTubeWindow = (): void => {
+    if (state.mode !== 'cabin') return;
+    focusCabinScreen('tv');
+    carplayUI.close();
+    audio.playSwitchClick();
+    cabinTv.open();
+  };
+
   const toggleCabinAV = (): boolean => {
     const on = cabin.toggleAV();
+    if (!on) cabinTv.close();
     audio.playSwitchClick();
-    hud.showToast(on ? '視聽設備已開啟 — 播放自由海岸輕音樂 ♪' : '視聽設備已關閉', 1800);
+    hud.showToast(on ? '視聽設備已開啟 — 點電視看 YouTube／CarPlay 娛樂' : '視聽設備已關閉', 1800);
     return on;
   };
 
@@ -4646,6 +4709,39 @@ async function bootstrap(): Promise<void> {
   let currentPromptAction: (() => void) | null = null;
   let lastPromptText = ''; // 麥力寶依目前提示回答
 
+  /** 車廂物件動作（白點情境鍵與手指直接點物件共用同一套）。 */
+  const performCabinAction = (kind: string): void => {
+    if (kind === 'light_touch_panel' || kind === 'power_panel') {
+      openLightPanel();
+    } else if (kind === 'av_system') {
+      openCabinTv();
+    } else if (kind === 'faucet') {
+      toggleCabinFaucet();
+    } else if (kind === 'bunk_bed') {
+      const lying = cabin.toggleBunkLie();
+      if (lying) {
+        state.timePreset = atmosphere.cyclePreset();
+        hud.showToast(`躺上雙層床小憩 — 天色轉為：${atmosphere.getPresetLabel()}（再點一次起身）`, 2600);
+      } else {
+        hud.showToast('從雙層床起身', 1600);
+      }
+    } else if (kind === 'dinette_seat') {
+      const sat = cabin.toggleDinetteSeat();
+      hud.showToast(
+        sat ? '坐到餐桌旁 — 餐桌吊燈暖暖的，慢慢欣賞車內與窗外風景' : '從餐桌旁起身',
+        2000
+      );
+    } else if (kind === 'passenger_seat') {
+      const facing = cabin.togglePassengerSeat();
+      audio.playSwitchClick();
+      hud.showToast(facing ? '副駕駛椅旋轉面向餐桌 — 可以一起用餐聊天' : '副駕駛椅轉回前方', 2200);
+    } else if (kind === 'driver_seat') {
+      enterVan();
+    } else if (kind === 'exit_door') {
+      exitCabin();
+    }
+  };
+
   const handleInteract = () => {
     if (state.screen !== 'playing' || paused) return;
     // 第一階段旅程互動優先（站起來／決定出發／拿裝備／放上車／上車）
@@ -4692,28 +4788,7 @@ async function bootstrap(): Promise<void> {
         exitCabin();
         return;
       }
-      if (target.kind === 'light_touch_panel') {
-        openLightPanel();
-      } else if (target.kind === 'power_panel') {
-        toggleCabinLight();
-      } else if (target.kind === 'av_system') {
-        toggleCabinAV();
-      } else if (target.kind === 'faucet') {
-        toggleCabinFaucet();
-      } else if (target.kind === 'bunk_bed') {
-        state.timePreset = atmosphere.cyclePreset();
-        hud.showToast(`在雙層床小憩片刻 — 天色轉為：${atmosphere.getPresetLabel()}`, 2200);
-      } else if (target.kind === 'dinette_seat') {
-        const sat = cabin.toggleDinetteSeat();
-        hud.showToast(
-          sat ? '坐到餐桌旁 — 餐桌吊燈暖暖的，慢慢欣賞車內與窗外風景' : '從餐桌旁起身',
-          2000
-        );
-      } else if (target.kind === 'driver_seat') {
-        enterVan();
-      } else if (target.kind === 'exit_door') {
-        exitCabin();
-      }
+      performCabinAction(target.kind);
       return;
     }
 
@@ -5370,7 +5445,7 @@ async function bootstrap(): Promise<void> {
    * 營地區、山頂目的地到山頂停車區（或在海邊下車先到海邊）觸發。
    */
   const arriveAtCampsite = (site: 'beach' | 'mountain'): void => {
-    if (journey.stage !== 'highway') return;
+    if (journey.stage !== 'highway' && journey.stage !== 'garage') return;
     state.site = site;
     if (site === 'beach') state.tasks.beach = true;
     journey.arrive();
@@ -5691,6 +5766,7 @@ async function bootstrap(): Promise<void> {
         return;
       }
       state.cameraView = state.cameraView === 'first' ? 'third' : 'first';
+      hud.showToast(state.cameraView === 'third' ? '📷 第三人稱視角' : '📷 第一人稱視角', 1400);
     },
     onCycleTime: () => {
       const next = atmosphere.cyclePreset();
@@ -5917,7 +5993,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const tryHitCabinLightTouchPanel = (clientX: number, clientY: number, useCenter: boolean): boolean => {
-    if (state.mode !== 'cabin' || lightPanel.isOpen()) return false;
+    if (state.mode !== 'cabin' || lightPanel.isOpen() || cabinTv.isOpen() || carplayUI.isEntertainmentOpen()) return false;
     if (useCenter) {
       cabinRayNdc.set(0, 0);
     } else {
@@ -5929,8 +6005,12 @@ async function bootstrap(): Promise<void> {
       );
     }
     cabinRaycaster.setFromCamera(cabinRayNdc, camera);
-    if (cabin.hitTestLightTouchPanel(cabinRaycaster)) {
-      openLightPanel();
+    // 手指直接點物件（Mo 2026-12-24：電視觸控無法彈出、副駕椅
+    // 無法觸控轉後）：電視／副駕椅／床／餐桌／水龍頭／車門／電力板
+    // 點到就做該物件的動作，不用先把白點精準瞄準再點情境鍵。
+    const kind = cabin.hitTestCabinObject(cabinRaycaster);
+    if (kind) {
+      performCabinAction(kind);
       return true;
     }
     return false;
@@ -6079,8 +6159,9 @@ async function bootstrap(): Promise<void> {
       toggleDroneView();
     } else if (code === 'KeyV' && panoPreviewOpen) {
       togglePanoView();
-    } else if (code === 'KeyV' && (state.mode === 'driving' || state.mode === 'biking' || state.mode === 'passenger' || state.mode === 'walking' || state.mode === 'sitting')) {
+    } else if (code === 'KeyV' && (state.mode === 'driving' || state.mode === 'biking' || state.mode === 'passenger' || state.mode === 'walking' || state.mode === 'sitting' || state.mode === 'cabin' || state.mode === 'tent')) {
       state.cameraView = state.cameraView === 'first' ? 'third' : 'first';
+      hud.showToast(state.cameraView === 'third' ? '📷 第三人稱視角' : '📷 第一人稱視角', 1400);
     } else if (code === 'KeyL' && state.mode === 'driving') {
       toggleHeadlights();
     } else if (code === 'KeyZ' && state.mode === 'driving') {
@@ -6638,7 +6719,7 @@ async function bootstrap(): Promise<void> {
       case 'y':
         if (state.mode === 'drone') toggleDroneView();
         else if (panoPreviewOpen) togglePanoView();
-        else if (['driving', 'biking', 'passenger', 'walking', 'sitting'].includes(state.mode)) {
+        else if (['driving', 'biking', 'passenger', 'walking', 'sitting', 'cabin', 'tent'].includes(state.mode)) {
           state.cameraView = state.cameraView === 'first' ? 'third' : 'first';
           hud.showToast(state.cameraView === 'third' ? '📷 第三人稱視角' : '📷 第一人稱視角', 1400);
         }
@@ -6763,8 +6844,34 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (state.mode === 'cabin') {
-      hero.hide();
-      if (cabin.seatedAtDinette) {
+      if (cabin.lyingOnBunk) {
+        if (third) {
+          // 腳在車尾端、頭朝車頭（Mo 換方向躺，頭不伸出床外）
+          const pos = vanLocalToWorld(-0.51, 1.02, 2.02);
+          hero.placeLying(pos.x, pos.y, pos.z, van.yaw);
+          hero.update(dt, 'lie');
+        } else hero.hide();
+        const cpos = vanLocalToWorld(-0.42, 0.7, -0.05); // 躺床視角：夥伴坐餐桌前端，不擋床邊畫面
+        companion.placeAt(cpos.x, cpos.y, cpos.z, van.yaw - Math.PI / 2);
+        companion.update(dt, 'sit');
+        companionInit = false;
+        return;
+      }
+      // 第三人稱車廂看得到主角本人（Mo 視角切換常無作用的修復）：
+      // 站立／走動站姿、坐餐桌坐姿；第一人稱隱藏不擋畫面。
+      if (third) {
+        if (cabin.seatedAtDinette) {
+          const pos = vanLocalToWorld(-0.42, 0.7, 0.18);
+          hero.placeAt(pos.x, pos.y, pos.z, van.yaw - Math.PI / 2);
+          hero.update(dt, 'sit');
+        } else {
+          const pos = vanLocalToWorld(cabin.localX, 0.52, cabin.localZ);
+          hero.placeAt(pos.x, pos.y, pos.z, van.yaw + cabin.localYaw);
+          hero.update(dt, 'stand');
+        }
+      } else hero.hide();
+      // 操作電視／電源面板時夥伴坐餐桌旁，不站在螢幕正前方擋畫面（Mo 2026-12-24）。
+      if (cabin.seatedAtDinette || lightPanel.isOpen() || cabinTv.isOpen() || carplayUI.isEntertainmentOpen()) {
         // 餐桌坐姿：夥伴坐主角旁邊同一張長椅，一起面朝餐桌（+X）
         const pos = vanLocalToWorld(-0.42, 0.7, 0.64);
         companion.placeAt(pos.x, pos.y, pos.z, van.yaw - Math.PI / 2);
@@ -6778,7 +6885,11 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (state.mode === 'tent') {
-      hero.hide();
+      if (third && currentTent) {
+        const pw = currentTent.interior.playerWorld();
+        hero.placeAt(pw.x, pw.y, pw.z, pw.yaw);
+        hero.update(dt, currentTent.interior.seated ? 'sit' : 'stand');
+      } else hero.hide();
       companion.hide();
       companionInit = false;
       return;
@@ -7380,7 +7491,7 @@ async function bootstrap(): Promise<void> {
       if (Math.abs(gp.lx) > 0) right = THREE.MathUtils.clamp(right + gp.lx, -1, 1);
       if (Math.abs(ti.moveX) > 0) right = THREE.MathUtils.clamp(right + ti.moveX, -1, 1);
 
-      cabin.updateCabinWalk(dt, { forward, right }, camera);
+      cabin.updateCabinWalk(dt, { forward, right }, camera, state.cameraView === 'third');
 
       state.player.x = camera.position.x;
       state.player.y = camera.position.y;
@@ -7409,7 +7520,7 @@ async function bootstrap(): Promise<void> {
         if (Math.abs(ti.moveX) > 0) right = THREE.MathUtils.clamp(right + ti.moveX, -1, 1);
       }
 
-      currentTent.interior.updateTentWalk(dt, { forward, right }, camera);
+      currentTent.interior.updateTentWalk(dt, { forward, right }, camera, state.cameraView === 'third');
       state.tentLightOn = currentTent.interior.lightOn;
       state.tentPadPlaced = currentTent.interior.padPlaced;
       state.player.x = camera.position.x;
@@ -7611,10 +7722,18 @@ async function bootstrap(): Promise<void> {
     }
     journey.setFocus(state.player.x, state.player.z);
     journey.setDoorSensor(camping.x, camping.z, state.mode === 'walking');
-    // 在海岸路下車（山頂目的地先在海邊停）：視為抵達海邊營地，裝備解鎖
-    if (journey.stage === 'highway' && state.mode === 'walking' && van.x < 112 && van.z > -58 && van.z < 30) {
-      arriveAtCampsite('beach');
-    } else if (journey.stage === 'returning' && state.mode === 'walking' && van.x < 88 && van.z > -58 && van.z < 30) {
+    // 抵達營地判定不限步行（Mo 2026-12-24：進車廂再到露營地，
+    // 設備選單橫條不見）：在車廂／駕駛／副駕／步行只要車已在
+    // 海岸營地區或山頂營地區，就切 arrived，底部設備列才會恢復。
+    // 以前只認步行下車與駕駛座標，停好先進車廂再出來時階段卡在
+    // highway，journey-before-camp 把設備橫條一直藏著。
+    const vanAtBeachCamp = van.x < 112 && van.z > -58 && van.z < 30;
+    const vanAtSummitCamp =
+      Math.hypot(van.x - MOUNTAIN_PARK.x, van.z - MOUNTAIN_PARK.z) < 22 ||
+      Math.hypot(van.x - MOUNTAIN_CAMP.x, van.z - MOUNTAIN_CAMP.z) < 26;
+    if ((journey.stage === 'highway' || journey.stage === 'garage') && (vanAtBeachCamp || vanAtSummitCamp)) {
+      arriveAtCampsite(vanAtSummitCamp && !vanAtBeachCamp ? 'mountain' : 'beach');
+    } else if (journey.stage === 'returning' && ((van.x < 88 && van.z > -58 && van.z < 30) || vanAtSummitCamp)) {
       journey.backToCampsite();
       connectorMilestone = '';
       syncJourneyState();
@@ -8041,23 +8160,24 @@ async function bootstrap(): Promise<void> {
       }
     } else if (state.mode === 'cabin') {
       const cTarget = cabin.findCabinTarget();
-      promptText = lightPanel.isOpen()
+      promptText = lightPanel.isOpen() || cabinTv.isOpen() || carplayUI.isEntertainmentOpen()
         ? null
         : cTarget
           ? cTarget.label
           : touchOn
             ? '左側搖桿走動檢視內裝 • 滑動畫面轉動視角'
             : 'WASD 走動檢視內裝（餐桌／雙層床／流理台／浴廁／電力面板／車內燈光觸控盤）• 按 R 駕駛 • 按 Q 走出車廂';
-      if (cTarget && !lightPanel.isOpen()) promptAction = handleInteract;
+      if (cTarget && !lightPanel.isOpen() && !cabinTv.isOpen() && !carplayUI.isEntertainmentOpen()) promptAction = handleInteract;
       if (cTarget) {
         const cabinBtnLabels: Record<string, string> = {
           light_touch_panel: '🎨 車內燈光',
-          power_panel: '💡 切換吸頂燈',
-          av_system: '📺 視聽音響',
+          power_panel: '🎛 電源燈光面板',
+          av_system: '📺 車內電視娛樂',
           faucet: '🚰 流理台水泵',
-          bunk_bed: '🛏 雙層床小憩',
+          bunk_bed: cabin.lyingOnBunk ? '🛏 從雙層床起身' : '🛏 躺上雙層床小憩',
           dinette_seat: cabin.seatedAtDinette ? '🪑 從餐桌起身' : '🪑 坐到餐桌旁',
           driver_seat: '🚐 坐上駕駛座',
+          passenger_seat: cabin.passengerSeatFacingDinette ? '💺 副駕椅轉回前方' : '💺 副駕椅轉向餐桌',
           exit_door: '🚪 走出車廂',
         };
         touchActions.push({
@@ -9102,6 +9222,8 @@ async function bootstrap(): Promise<void> {
     slidingDoorAlpha: () => cabin.slidingDoorAlpha,
     enterCabin,
     exitCabin,
+    cabinInteract: () => handleInteract(),
+    setCabinPose: (x: number, z: number, yaw: number, pitch = -0.06) => { cabin.localX = x; cabin.localZ = z; cabin.localYaw = yaw; cabin.localPitch = pitch; stepSimulation(1 / 60); renderer.render(scene, camera); return cabin.findCabinTarget(); },
     walkDriverToCabin,
     setDriverHeadLook: (yaw: number, pitch = -0.04) => {
       van.headLookYaw = yaw;
@@ -9130,6 +9252,8 @@ async function bootstrap(): Promise<void> {
     toggleHazard,
     toggleBrakeTest,
     toggleCabinAV,
+    openCabinTv,
+    getCabinTvInfo: () => ({ open: cabinTv.isOpen(), videoId: cabinTv.currentVideoId(), entertainmentOpen: carplayUI.isEntertainmentOpen() }),
     toggleCabinFaucet,
     detachAndMountBike,
     dismountBike,
@@ -9152,7 +9276,7 @@ async function bootstrap(): Promise<void> {
     setOutfit: (ids: string[]) => { journey.outfit = new Set(ids); journey.onOutfitChange?.(ids); return [...journey.outfit]; },
     getOutfit: () => [...journey.outfit],
     chooseDestination,
-    getCabinInfo: () => ({ seatedAtDinette: cabin.seatedAtDinette, localX: cabin.localX, localZ: cabin.localZ, localYaw: cabin.localYaw, mode: state.mode }),
+    getCabinInfo: () => ({ seatedAtDinette: cabin.seatedAtDinette, lyingOnBunk: cabin.lyingOnBunk, passengerSeatFacingDinette: cabin.passengerSeatFacingDinette, panelDisplayOn: cabin.panelDisplayOn, localX: cabin.localX, localZ: cabin.localZ, localYaw: cabin.localYaw, mode: state.mode, power: { ...cabin.power }, reading: cabin.powerReading, heroVisible: hero.visible, heroPos: { x: hero.root.position.x, y: hero.root.position.y, z: hero.root.position.z }, heroScale: hero.root.scale.x }),
     getBikeInfo: () => ({ state: bike.state, present: bike.present, visible: bike.root.visible, loaded: [...journey.loaded], selected: [...journey.selected], stage: journey.stage }),
     getGamepadInfo: () => ({ connected: gpState.connected, id: gpState.id, label: gpState.label, isLogitech: gpState.isLogitech, mapping: gpState.mapping, lx: gpState.lx, ly: gpState.ly, rx: gpState.rx, ry: gpState.ry, lt: gpState.lt, rt: gpState.rt, held: [...gpState.held] }),
     setAutopilotStops: (ids: string[]) => { autopilot.stops = new Set(ids); },
