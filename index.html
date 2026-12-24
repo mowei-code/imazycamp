@@ -509,7 +509,7 @@
     /* 版權宣告（Mo 2026-12-23 紅線指定）：「開始旅程」正下方，
        白色小字置中；陰影只為在草地／路面背景上讀得清楚，
        不做底框、不擋首頁拖曳。文字由 src/version.ts 常數填入，
-       每次更新版本遞增 GAME_VERSION（v.001 → v.002 …）。 */
+       每次更新版本遞增 GAME_VERSION（v.001 → v.002 → v.003 → v.004 → v.005 …）。 */
     .title-copyright {
       margin-top: 12px;
       color: #fff;
@@ -2068,7 +2068,7 @@
       align-items: center;
       justify-content: center;
       padding: 18px;
-      background: rgba(12, 9, 7, 0.24);
+      background: rgba(12, 9, 7, 0.12);
       pointer-events: auto;
       touch-action: none;
     }
@@ -2078,7 +2078,7 @@
     }
 
     .light-wheel-card {
-      width: min(336px, 92vw);
+      width: min(288px, 84vw); max-height: 86vh; overflow-y: auto; overflow-x: hidden; box-sizing: border-box;
       background: rgba(24, 19, 15, 0.92);
       border: 1.5px solid rgba(235, 191, 128, 0.56);
       border-radius: 20px;
@@ -2147,8 +2147,8 @@
 
     .light-wheel-stage {
       position: relative;
-      width: 212px;
-      height: 212px;
+      width: 168px;
+      height: 168px;
       border-radius: 50%;
       box-shadow: 0 0 0 3px rgba(235, 191, 128, 0.32), 0 10px 26px rgba(0, 0, 0, 0.45);
       touch-action: none;
@@ -2156,8 +2156,8 @@
 
     #light-wheel-canvas {
       display: block;
-      width: 212px;
-      height: 212px;
+      width: 168px;
+      height: 168px;
       border-radius: 50%;
       cursor: crosshair;
       touch-action: none;
@@ -2261,7 +2261,7 @@
     .light-actions-row {
       width: 100%;
       display: grid;
-      grid-template-columns: 1fr 1fr auto;
+      grid-template-columns: minmax(0,1.25fr) minmax(0,1fr) auto;
       gap: 8px;
       margin-top: 2px;
     }
@@ -2269,13 +2269,13 @@
     .light-ctrl-btn {
       cursor: pointer;
       min-height: 38px;
-      padding: 7px 11px;
+      padding: 7px 5px;
       border-radius: 10px;
       border: 1px solid rgba(235, 191, 128, 0.36);
       background: rgba(255, 244, 224, 0.08);
       color: var(--cream);
       font-family: var(--font-ui);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       white-space: nowrap;
       transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
@@ -3941,7 +3941,7 @@
     <!-- 版權宣告（Mo 2026-12-23）：紅線位置、「開始旅程」正下方白色小字。
          靜態文字為 bundle 載入前備援；載入後 main.ts 以 src/version.ts
          的 COPYRIGHT_NOTICE 覆寫，版本遞增只改該常數。 -->
-    <div id="title-copyright" class="title-copyright">版權宣告：imazylab v.002</div>
+    <div id="title-copyright" class="title-copyright">版權宣告：imazylab v.005</div>
   </div>
 
   <!-- 選角：客廳左側橢圓透明按鈕（主頁不放，2026-12-15 Mo） -->
