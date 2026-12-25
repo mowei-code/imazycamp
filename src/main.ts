@@ -35,6 +35,7 @@ import { Phase2Scenery, DeparturePackUI, VIEWPOINT_PARK, VIEWPOINT_SIGN } from '
 import { PaidParkingSystem, PAID_PARKING_LOTS, paidLotById, inPaidLot, paidLotAttractionDist, type PaidParkingLot, type PaidParkingStall } from './parkingLots';
 import { JourneySystem, JOURNEY_ITEMS, JOURNEY_DESTINATIONS, HIGHWAY_STORES, GARAGE_VAN, HIGHWAY_X, HIGHWAY_END_Z, SOFA_POS, JOURNEY_INDOOR_ZONES, destinationDef, journeyItemDef, highwayLaneX, homeDrivewayCurve, chooseStoreStall, STORE_STALL_Z, HOME_PARK_STALL_X, HOME_PARK_STALL_Z, HOME_PARK_GATE, STORE_STALL_CENTER_U, STORE_STALL_OCCUPIED, CAFE_STOOL_U, type HighwayStoreDef } from './journey';
 import { COPYRIGHT_NOTICE, GAME_VERSION } from './version';
+import { AdminMenu, type AdminJumpOptions } from './admin';
 
 /**
  * 把互動提示裡的鍵盤按鍵寫法換成觸控版說法（只去按鍵，不改動作本身）。
@@ -159,6 +160,10 @@ async function bootstrap(): Promise<void> {
   world.obstacles.push(...coastalLife.getObstacles());
   const roadsideEcology = new RoadsideEcologySystem(scene);
   world.obstacles.push(...roadsideEcology.getObstacles());
+  // 單車制（Mo 2026-12-25 放棄第二台車）：只留薄荷綠 MAZYLAB，
+  // Sprinter 外殼／雙車選擇／停放車全部刪除；清掉舊版留下的選車紀錄，
+  // 避免曾選過新車的裝置還帶著失效狀態。
+  try { localStorage.removeItem('mazy-vehicle'); } catch { /* ignore */ }
   const van = new CampervanController(scene, world.models.campervan);
   const cabin = new CamperCabinSystem(van.root, world.models.campervan, world.models.camperUpgrades);
   if (cabin.slidingDoorGlassMat) van.registerTintMaterial(cabin.slidingDoorGlassMat);
@@ -328,6 +333,10 @@ async function bootstrap(): Promise<void> {
   let lastNotifiedWeather: WeatherType = atmosphere.weather;
 
   let paused = false;
+  // 管理員選單（Mo 2026-12-25）：主頁淡淡白齒輪，登入後可跳段測試；
+  // 本體在下方 adminJump 定義後建立，這裡先宣告供 startGame／
+  // returnToTitle 同步齒輪顯示（主頁右上／登入後遊戲中小齒輪）。
+  let adminMenu: AdminMenu | null = null;
   let elapsed = 0;
   let overlookMode = false;
   // 現在進的是哪一頂帳篷（tent 模式時才有值；帳篷收起／換位置時裡面的東西跟著帳篷走）。
@@ -1196,7 +1205,9 @@ async function bootstrap(): Promise<void> {
     closeLightPanel();
     cabin.standUp();
     const doorPos = van.getDoorExitPosition();
-    safeSpawn(doorPos, van.yaw - Math.PI * 0.5);
+    // 出車廂回望剛出來的滑門（與副駕下車同朝向）；舊朝向背對車門，
+    // 在車庫正好面對停放的另一台車，像從舊車出來（2026-12-24 Mo）。
+    safeSpawn(doorPos, van.yaw + Math.PI * 0.5 - 0.2); // 斜向回望自車滑門＋車側，不正對黑玻璃也不面對停放車
     camping.deselectItem();
     syncEditingState();
     state.mode = 'walking';
@@ -4077,17 +4088,20 @@ async function bootstrap(): Promise<void> {
       cabin.setInteriorLightColor(hexColor);
       syncCabinLightToVehicle();
       lightPanel.syncState(cabin.power.interiorLightColor, cabin.power.interiorLightBrightness, cabin.power.interiorLightOn);
+      refreshLightPowerSummary();
     },
     onBrightnessChange: (brightness) => {
       cabin.setInteriorLightBrightness(brightness);
       syncCabinLightToVehicle();
       lightPanel.syncState(cabin.power.interiorLightColor, cabin.power.interiorLightBrightness, cabin.power.interiorLightOn);
+      refreshLightPowerSummary();
     },
     onTogglePower: () => {
       const on = cabin.toggleInteriorLight();
       syncCabinLightToVehicle();
       audio.playSwitchClick();
       lightPanel.syncState(cabin.power.interiorLightColor, cabin.power.interiorLightBrightness, on);
+      refreshLightPowerSummary();
       hud.showToast(on ? '車內燈光已開啟' : '車內燈光已關閉', 1400);
     },
     onResetWarmWhite: () => {
@@ -4095,12 +4109,30 @@ async function bootstrap(): Promise<void> {
       syncCabinLightToVehicle();
       audio.playSwitchClick();
       lightPanel.syncState(cabin.power.interiorLightColor, cabin.power.interiorLightBrightness, cabin.power.interiorLightOn);
+      refreshLightPowerSummary();
       hud.showToast('車內燈光已重設為預設暖白光', 1500);
     },
     onClose: () => {
       closeLightPanel();
     },
   });
+
+  // 電力分析摘要餵進燈光彈窗上方（Mo 2026-12-25）：分析與燈光盤同框，
+  // 太陽能／淨功率／充電預估／負載明細／電池清水即時更新。
+  let lastLightSummaryAt = -1;
+  const refreshLightPowerSummary = (): void => {
+    lastLightSummaryAt = elapsed;
+    const p = cabin.power;
+    const r = cabin.powerReading;
+    const net = r?.netWatts ?? (p.solarWatts - p.loadWatts);
+    const parts = (r?.breakdown ?? []).map((b) => `${b.label} ${b.watts}W`).join('・');
+    lightPanel.setPowerSummary(
+      `☀ 太陽能 <strong>+${p.solarWatts} W</strong>（${p.solarStatus}）<br>` +
+      `淨功率 <strong>${net >= 0 ? '+' : ''}${net} W</strong>・${r?.etaLabel ?? ''}<br>` +
+      `負載 -${p.loadWatts} W${parts ? `（${parts}）` : ''}<br>` +
+      `🔋 電池 ${Math.round(p.batteryPercent)}%・💧 清水 ${Math.round(p.waterPercent)}%`
+    );
+  };
 
   // 觸控電視／電源面板（Mo 2026-12-24）：切第一人稱、站到螢幕正前方，
   // 螢幕置於畫面中間操作；關閉後維持第一人稱，要第三人稱用功能面板視角鍵。
@@ -4111,8 +4143,9 @@ async function bootstrap(): Promise<void> {
 
   const openLightPanel = () => {
     if (state.screen !== 'playing' || state.mode !== 'cabin') return;
-    // 電力板初始關閉待機，觸控後才亮起並彈出（Mo 2026-12-24）
+    // 電力分析面板常顯（Mo 2026-12-25 恢復），點右側燈光盤彈出調節窗
     cabin.setPanelDisplayOn(true);
+    refreshLightPowerSummary();
     focusCabinScreen('panel');
     // Cleanly release pointer lock & active input drags so the user can freely drag the color wheel
     if (document.pointerLockElement && document.exitPointerLock) {
@@ -4133,7 +4166,7 @@ async function bootstrap(): Promise<void> {
   const closeLightPanel = () => {
     if (!lightPanel.isOpen()) return;
     lightPanel.close();
-    cabin.setPanelDisplayOn(false); // 關閉彈窗回待機黑屏
+    cabin.setPanelDisplayOn(true); // 關閉彈窗面板仍常顯分析，不回待機黑屏（Mo 2026-12-25）
     audio.playSwitchClick();
   };
 
@@ -5201,8 +5234,11 @@ async function bootstrap(): Promise<void> {
     }
     // 車門（瞄準門板中央，約離地 1.3m）與車邊帳（瞄準車側遮陽區中央，約離地 1.8m）是兩個不同的點：
     // 指到車門顯示進入車廂／回到駕駛座，指到車邊帳才顯示展開／收起車邊帳。
-    const door = van.getDoorExitPosition();
-    spots.push({ kind: 'enter_cabin', x: door.x, y: door.y + 1.3, z: door.z, radius: 1.0, maxDist: 2.8 });
+    const door = van.getDoorAimPosition();
+    const doorSideX = van.localSideX(camping.x, camping.z);
+    if (doorSideX > 0.6 && doorSideX < 2.3) {
+      spots.push({ kind: 'enter_cabin', x: door.x, y: door.y, z: door.z, radius: 0.85, maxDist: 2.8 });
+    }
     // 兩邊前門（瞄準門板中央）：指到駕駛側門開門坐駕駛座，指到副駕側門坐副駕。
     // 只給玩家所在那一側的門，白點不能隔著車身瞄到對側門。
     const playerSideX = van.localSideX(camping.x, camping.z);
@@ -5483,7 +5519,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const journeyAim = () => {
-    const cabinDoor = van.getDoorExitPosition();
+    const cabinDoor = van.getDoorAimPosition();
     return journey.aimTarget(camera, camping.x, camping.z, van.x, van.z, {
       driver: van.getFrontDoorAimPosition('driver'),
       passenger: van.getFrontDoorAimPosition('passenger'),
@@ -5624,6 +5660,7 @@ async function bootstrap(): Promise<void> {
     if (albumUI.isOpen()) albumUI.close();
     closePostcard();
     state.screen = 'playing';
+    adminMenu?.setScreen('playing');
     audio.unlock();
     hud.showGameplay();
     touchControls.setVisible(true);
@@ -5716,6 +5753,7 @@ async function bootstrap(): Promise<void> {
     state.locationName = '海岸景觀林道';
     paused = false;
     state.screen = 'title';
+    adminMenu?.setScreen('title');
     hud.showTitle();
     touchControls.setVisible(false);
   };
@@ -6955,7 +6993,7 @@ async function bootstrap(): Promise<void> {
     if (journey.stage === 'sofa') {
       // 兩人各坐一張座墊中心（±0.88），不擠在兩墊接縫被抱枕包住
       heroX = SOFA_POS.x - 0.88;
-      heroZ = 3.42; // 臀在座墊中段、腳掌（前0.54）落在沙發前緣外地板
+      heroZ = 3.3; // 臀在座墊前段、膝蓋越過座墊前緣(3.08)、小腿垂在沙發外不穿正面
     }
     let cafeCompanionZ: number | null = null;
     if (atCafeBar || action === 'coffee') {
@@ -6970,7 +7008,7 @@ async function bootstrap(): Promise<void> {
       if (panoPreviewOpen && panoView === 'first') hero.hide();
       else {
         // 吧台坐姿固定面朝機器人，拖曳轉鏡頭時人不跟著旋轉掃櫃
-        const heroYaw = cafeCompanionZ !== null ? (cafe.side < 0 ? Math.PI / 2 : -Math.PI / 2) : camping.yaw;
+        const heroYaw = cafeCompanionZ !== null ? (cafe.side < 0 ? Math.PI / 2 : -Math.PI / 2) : journey.stage === 'sofa' ? SOFA_POS.yaw : camping.yaw; // 沙發坐姿固定面朝電視，拖曳環顧不轉身掃過沙發（Mo 2026-12-25）
         hero.placeAt(heroX, heroY, heroZ, heroYaw);
         hero.update(dt, heroPose, speed);
       }
@@ -6982,7 +7020,7 @@ async function bootstrap(): Promise<void> {
     // 無障礙的一側、移動走子步進碰撞沿牆滑開、卡住自動繞行，
     // 永遠不穿桌椅牆壁貨架車輛樹木建築。
     if (journey.stage === 'sofa') {
-      companion.placeAt(SOFA_POS.x + 0.88, camping.y + 0.48, 3.42, SOFA_POS.yaw);
+      companion.placeAt(SOFA_POS.x + 0.88, camping.y + 0.48, 3.3, SOFA_POS.yaw);
       companion.update(dt, 'sit');
       companionInit = false;
     } else if (cafeCompanionZ !== null) {
@@ -7164,7 +7202,7 @@ async function bootstrap(): Promise<void> {
       cabin.update(dt, elapsed, atmosphere.solarFactor, atmosphere.weather, atmosphere.nightFactor, false);
       awning.update(dt, elapsed, atmosphere.nightFactor);
       bike.syncWorldCoords();
-      world.update(elapsed);
+    world.update(elapsed);
       updateHeroes(dt);
       return;
     }
@@ -7926,7 +7964,8 @@ async function bootstrap(): Promise<void> {
             onPress: () => { chooseDestination(d.id); },
           });
         }
-      } else if ((journey.stage === 'highway' || journey.stage === 'returning') && !aim) {
+      }
+      if ((journey.stage === 'highway' || journey.stage === 'returning') && !aim) {
         promptText = '🏪 停車休息中 — 走進便利商店／機器人咖啡吧台，白點指商品買東西，或指櫃檯開選單；買完回車邊上車';
       } else if (journey.stage === 'garage' && !aim) {
         promptText = journey.selectionOpen
@@ -8160,6 +8199,8 @@ async function bootstrap(): Promise<void> {
           });
       }
     } else if (state.mode === 'cabin') {
+      // 燈光彈窗開著時電力摘要每 0.5 秒跟著即時數據走（Mo 2026-12-25）
+      if (lightPanel.isOpen() && elapsed - lastLightSummaryAt > 0.5) refreshLightPowerSummary();
       const cTarget = cabin.findCabinTarget();
       promptText = lightPanel.isOpen() || cabinTv.isOpen() || carplayUI.isEntertainmentOpen()
         ? null
@@ -8612,6 +8653,8 @@ async function bootstrap(): Promise<void> {
       if (
         state.mode === 'walking' &&
         distToDoor < 2.8 &&
+        van.localSideX(camping.x, camping.z) > 0.6 &&
+        van.localSideX(camping.x, camping.z) < 2.3 &&
         !touchActions.some((a) => a.id === 'enter_cabin')
       ) {
         touchActions.unshift({
@@ -9018,6 +9061,145 @@ async function bootstrap(): Promise<void> {
     );
   };
 
+  // --- 管理員跳段測試（Mo 2026-12-25）---
+  // 主頁淡淡白齒輪登入後，折疊選單直接跳到某個遊戲段開始檢驗，
+  // 不用每次從客廳跑一遍。每次跳段先回主選單再開始旅程取得乾淨
+  // 狀態（旅程／車／裝備重置），再把車與人放到該段的合理位置：
+  // 商店車停店前格人站店門口、停車場車停閘門外駕駛座（可測進場／
+  // 自動停車／繳費出場）、營地車停停車位人下車。只供管理員測試，
+  // 一般玩家流程（客廳→裝備→目的地→車庫）完全不變。
+  const adminJump = (targetId: string, opts: AdminJumpOptions): void => {
+    if (state.screen === 'playing') returnToTitle();
+    startGame();
+    journey.outfitConfirmed = true;
+    const mountainTargets = ['summit', 'overlook', 'viewpoint', 'lot-summit'];
+    journey.setDestination(mountainTargets.includes(targetId) ? 'mountain' : 'beach');
+    state.site = mountainTargets.includes(targetId) ? 'mountain' : 'beach';
+    if (opts.loadAllGear && targetId !== 'living' && targetId !== 'garage') {
+      journey.setSelectedItems(JOURNEY_ITEMS.map((i) => i.id));
+      journey.stage = 'garage';
+      journey.selectionConfirmed = true;
+      journey.selectionOpen = false;
+      for (const item of JOURNEY_ITEMS) {
+        journey.loadItem(item.id);
+        if (item.id === 'bike') bike.attachToRack();
+      }
+      state.bikeState = bike.state;
+    }
+    if (opts.timePreset !== 'keep') {
+      atmosphere.setPreset(opts.timePreset, true);
+      state.timePreset = atmosphere.getPreset();
+    }
+    const walkAt = (x: number, z: number, yaw: number) => {
+      state.mode = 'walking';
+      state.cameraView = 'first';
+      safeSpawn(new THREE.Vector3(x, 0, z), yaw);
+      setTouchGamepadForMode('walking', handleLookDelta);
+    };
+    const driveAt = (x: number, z: number, yaw: number) => {
+      van.teleport(x, z, yaw);
+      state.mode = 'driving';
+      state.cameraView = 'first';
+      van.headLookYaw = 0;
+      van.headLookPitch = -0.04;
+      setEngineOn(true, false);
+      setTouchGamepadForMode('driving', handleLookDelta);
+    };
+    const storeJump = (storeId: string) => {
+      const store = HIGHWAY_STORES.find((s) => s.id === storeId)!;
+      journey.startHighway();
+      van.teleport(
+        HIGHWAY_X + store.side * (STORE_STALL_CENTER_U + 0.05),
+        store.z - 7.8,
+        store.side * Math.PI / 2,
+      );
+      walkAt(HIGHWAY_X + store.side * 11.0, store.z, -store.side * Math.PI / 2);
+      return store.name;
+    };
+    let label = targetId;
+    switch (targetId) {
+      case 'living':
+        label = '客廳沙發';
+        break;
+      case 'garage':
+        van.teleport(GARAGE_VAN.x, GARAGE_VAN.z, GARAGE_VAN.yaw);
+        walkAt(GARAGE_VAN.x, 6.8, 0);
+        journey.enterGarage();
+        label = '車庫裝備';
+        break;
+      case 'highway':
+        journey.startHighway();
+        driveAt(highwayLaneX(true), -300, 0);
+        label = '海岸公路';
+        break;
+      case 'familymart':
+      case 'seven':
+      case 'robotcafe':
+        label = storeJump(targetId);
+        break;
+      case 'lot-home':
+        journey.startHighway();
+        driveAt(209.5, HOME_PARK_GATE.z, Math.PI / 2);
+        label = '家前停車場閘門外';
+        break;
+      case 'lot-familymart':
+        journey.startHighway();
+        driveAt(211, -668, -Math.PI / 2);
+        label = '全家後方智慧停車場閘門外';
+        break;
+      case 'lot-seven':
+        journey.startHighway();
+        driveAt(201, -1108, Math.PI / 2);
+        label = '7-Eleven 後方智慧停車場閘門外';
+        break;
+      case 'lot-beach':
+        journey.arrive();
+        driveAt(30, 8, Math.PI);
+        label = '黃金海岸停車場閘門外';
+        break;
+      case 'lot-summit':
+        journey.arrive();
+        driveAt(-43.6, -78.5, 0);
+        label = '山頂停車場閘門外';
+        break;
+      case 'beach':
+        journey.arrive();
+        van.teleport(BEACH_PARK.x, BEACH_PARK.z, 0.5 + Math.PI);
+        walkAt(5.5, 17.5, Math.PI * 0.75);
+        label = '金黃海岸營地';
+        break;
+      case 'summit':
+        journey.arrive();
+        van.teleport(MOUNTAIN_PARK.x, MOUNTAIN_PARK.z, Math.PI / 2);
+        walkAt(MOUNTAIN_CAMP.x, MOUNTAIN_CAMP.z, Math.PI);
+        label = '山頂營地';
+        break;
+      case 'overlook':
+        journey.arrive();
+        van.teleport(MOUNTAIN_PARK.x, MOUNTAIN_PARK.z, Math.PI / 2);
+        walkAt(MOUNTAIN_OVERLOOK.x, MOUNTAIN_OVERLOOK.z + 2.2, Math.PI);
+        label = '山頂觀景台';
+        break;
+      case 'viewpoint': {
+        journey.arrive();
+        const vpArc = getMountainRoadProgress(VIEWPOINT_PARK.x, VIEWPOINT_PARK.z).arc;
+        const c = getMountainRoadPointAtArc(vpArc);
+        const vpYaw = Math.atan2(-c.dx, -c.dz);
+        van.teleport(VIEWPOINT_PARK.x, VIEWPOINT_PARK.z, vpYaw);
+        walkAt(VIEWPOINT_PARK.x + 2.6, VIEWPOINT_PARK.z + 1.2, vpYaw + Math.PI);
+        label = '山路觀景點';
+        break;
+      }
+      default:
+        break;
+    }
+    syncJourneyState();
+    adminMenu?.setScreen('playing');
+    hud.showToast(`🛠 管理員跳段：${label} — 直接從這裡開始測試`, 3600);
+  };
+  adminMenu = new AdminMenu({ onJump: adminJump });
+  adminMenu.setScreen(state.screen === 'playing' ? 'playing' : 'title');
+
   // --- EXPOSE DETERMINISTIC PLAYTEST & DEBUG HANDLE ---
   window.game = {
     state,
@@ -9063,6 +9245,7 @@ async function bootstrap(): Promise<void> {
       bikeRiderOutfit: bike.getVisibleOutfit(), outfit: [...journey.outfit].sort(),
     }),
     startGame: () => startGame(),
+    adminJump: (id: string) => adminJump(id, { loadAllGear: true, timePreset: 'keep' }),
     journeyInteract,
     getTvDebug: () => journey.tvDebugState,
     teleportVan(x: number, z: number, yaw: number) {
@@ -9223,6 +9406,7 @@ async function bootstrap(): Promise<void> {
     slidingDoorAlpha: () => cabin.slidingDoorAlpha,
     enterCabin,
     exitCabin,
+    getVehicleInfo: () => ({ kind: 'mint', label: '薄荷綠 MAZYLAB', doorExitLocal: van.doorExitLocal }),
     cabinInteract: () => handleInteract(),
     setCabinPose: (x: number, z: number, yaw: number, pitch = -0.06) => { cabin.localX = x; cabin.localZ = z; cabin.localYaw = yaw; cabin.localPitch = pitch; stepSimulation(1 / 60); renderer.render(scene, camera); return cabin.findCabinTarget(); },
     walkDriverToCabin,

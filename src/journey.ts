@@ -1134,15 +1134,19 @@ function parkingPoleSign(parent: THREE.Object3D, lines: string[], bg: string,
   x: number, groundY: number, z: number, ry: number, w = 3.0): void {
   const g = new THREE.Group(); g.position.set(x, groundY, z); g.rotation.y = ry; g.name = 'parking-gate-sign';
   for (const px of [-w / 2 + 0.3, w / 2 - 0.3]) {
-    cyl(g, 0.055, 0.055, 3.15, px, 1.575, -0.09, 0x6b7682, { rough: 0.35 });
-    box(g, 0.34, 0.1, 0.34, px, 0.05, -0.09, 0x394353, { rough: 0.6 });
+    // 牌柱分開不穿插（Mo 2026-12-25）：柱退到牌背後 0.13m，
+    // 支架齊平接牌背與柱面，柱身不穿背面字面。
+    cyl(g, 0.055, 0.055, 3.15, px, 1.575, -0.13, 0x6b7682, { rough: 0.35 });
+    box(g, 0.34, 0.1, 0.34, px, 0.05, -0.13, 0x394353, { rough: 0.6 });
   }
+  // 雙面夾柱：前後兩塊牌夾住雙柱，兩面字都不被柱擋、柱不穿牌
   box(g, w, 1.15, 0.07, 0, 2.55, 0, 0x394353, { rough: 0.5 });
+  box(g, w, 1.15, 0.07, 0, 2.55, -0.26, 0x394353, { rough: 0.5 });
   const tex = parkingSignTexture(lines, bg);
-  for (const side of [1, -1]) {
+  for (const [fz, flip] of [[0.041, false], [-0.301, true]] as const) {
     const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.06, 1.09),
       new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }));
-    face.position.set(0, 2.55, side * 0.041); if (side < 0) face.rotation.y = Math.PI;
+    face.position.set(0, 2.55, fz); if (flip) face.rotation.y = Math.PI;
     g.add(face);
   }
   parent.add(g);
@@ -1175,8 +1179,9 @@ function signBoard(text: string, sub: string, w = 4.6, h = 1.5): THREE.Group {
   );
   board.castShadow = true;
   g.add(board);
-  cyl(g, 0.07, 0.07, 2.6, -w / 2 + 0.5, -h / 2 - 1.2, 0, 0x9aa0a8);
-  cyl(g, 0.07, 0.07, 2.6, w / 2 - 0.5, -h / 2 - 1.2, 0, 0x9aa0a8);
+  // 柱頂齊平托住牌底，不穿進牌面（Mo 2026-12-25 牌柱不穿插）
+  cyl(g, 0.07, 0.07, 2.6, -w / 2 + 0.5, -h / 2 - 1.3, 0, 0x9aa0a8);
+  cyl(g, 0.07, 0.07, 2.6, w / 2 - 0.5, -h / 2 - 1.3, 0, 0x9aa0a8);
   return g;
 }
 
@@ -1571,6 +1576,8 @@ export class JourneySystem {
   private shelfModels = new Map<string, THREE.Group>();
   private loadedModels = new Map<string, THREE.Group>();
   private loadedStraps = new Map<string, THREE.Group>();
+  private roofFrames: THREE.Group[] = [];
+
   private carryModel: THREE.Group | null = null;
   private garageDoor: THREE.Mesh;
   private doorOpen01 = 0;
@@ -2484,7 +2491,7 @@ export class JourneySystem {
     for (const x of [-0.88, 0.88]) {
       roundedBox(sofa, 1.62, 0.24, 0.94, x, 0.46, 0.0, 0x74b3a2, { material: sofaMat, radius: 0.11 });
       roundedBox(sofa, 1.58, 0.72, 0.26, x, 0.88, 0.33, 0x6cab9c, { material: sofaMat, radius: 0.12, rx: -0.08 });
-      tubeBetween(sofa, new THREE.Vector3(x - 0.76, 0.57, -0.46), new THREE.Vector3(x + 0.76, 0.57, -0.46), 0.012, 0x3f7467, { cast: false });
+      // 前緣縫線管移除：坐下大腿／手必然穿過（Mo 2026-12-25）
       for (const bx of [-0.42, 0, 0.42]) sphere(sofa, 0.035, x + bx, 0.92, 0.185, 0x3f7467, { sz: 0.35, cast: false });
     }
     // 抱枕靠扶手放、毯子搭扶手外側：兩人各坐座墊中心（±0.88）時
@@ -3428,6 +3435,7 @@ export class JourneySystem {
       mkBar(0.035, l, w / 2, 0);
       frame.position.set(c.x, ROOF_RACK_ZONE.floorY + 0.015, c.z);
       this.vanRoot.add(frame);
+      this.roofFrames.push(frame);
     }
     for (const item of JOURNEY_ITEMS) {
       if (item.id === 'bike') continue;
@@ -4208,7 +4216,7 @@ export class JourneySystem {
     box(g, 0.44, 0.34, 0.04, 201.5, fy + 1.08, -12.33, 0x9fe4ff, { emissive: 0x5fb6dd, cast: false });
     box(g, 0.34, 0.06, 0.04, 201.5, fy + 0.78, -12.33, 0x11161c, { cast: false });
     for (let i = 0; i < 3; i++) sphere(g, 0.035, 201.32 + i * 0.18, fy + 0.6, -12.33, 0xf2c14e, { cast: false });
-    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.02, 0.28, 201.5 + px, fy + 1.47, -12.6, 0x6b7682, { rough: 0.35 });
+    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.02, 0.24, 201.5 + px, fy + 1.45, -12.6, 0x6b7682, { rough: 0.35 }); // 柱頂齊平牌底不穿插
     parkingPlaque(g, '🎫 繳費機', 0.68, 0.22, 201.5, fy + 1.68, -12.6, 0, 'rgba(20,32,28,0.96)');
     // 自動販賣機：紅機身、玻璃櫥窗飲料排、取物口（北東角不擋通道）
     const vm = new THREE.Group();
@@ -6087,7 +6095,7 @@ export class JourneySystem {
       // 車庫隨時可開門進去操作（2026-12-13 Mo）：駕駛門／副駕門／側滑門
       // 不受清單限制，白點指到車門立即出指令；只給玩家所在側的門。
       if (doors) {
-        if (doors.playerSideX < 0.6) {
+        if (doors.playerSideX < 0.6 && doors.playerSideX > -2.3) {
           cands.push({
             id: 'door:driver',
             label: this.allLoaded()
@@ -6096,7 +6104,7 @@ export class JourneySystem {
             pos: doors.driver, radius: 0.95, maxDist: 7,
           });
         }
-        if (doors.playerSideX > -0.6) {
+        if (doors.playerSideX > 0.6 && doors.playerSideX < 2.3) {
           cands.push({
             id: 'door:passenger',
             label: '按 E 開門坐上副駕駛座',
