@@ -103,8 +103,10 @@ export class CamperCabinSystem {
   public lyingOnBunk = false;
   /** 副駕旋轉座椅面向餐桌（Mo 2026-12-24）。 */
   public passengerSeatFacingDinette = false;
-  /** 電力板顯示初始關閉（待機黑屏），觸控後才亮起並彈出調節窗（Mo 2026-12-24）。 */
-  public panelDisplayOn = false;
+  /** 電力分析面板常顯（Mo 2026-12-25 恢復）：太陽能／淨功率／電池／
+   *  清水／負載與右側燈光觸控盤同一面板一直亮著，不再待機黑屏，
+   *  點面板才彈出燈光調節窗，關窗面板仍常顯。 */
+  public panelDisplayOn = true;
   private passengerSeatGroup = new THREE.Group();
   private driverSeatGroup = new THREE.Group();
   private tvScreenPlane: THREE.Mesh | null = null;
@@ -310,12 +312,14 @@ export class CamperCabinSystem {
 
     // Left side body decal (facing -X, centered on lower sage-green body panel)
     const leftDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 0.40), logoMat);
+    leftDecal.name = 'MintLogoDecalL';
     leftDecal.position.set(-1.001, 0.90, 0.22);
     leftDecal.rotation.y = -Math.PI / 2;
     vanRoot.add(leftDecal);
 
     // Right side body decal (parented to SlidingDoor so it moves seamlessly when the door opens)
     const rightDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.325), logoMat);
+    rightDecal.name = 'MintLogoDecalR';
     if (this.slidingDoor) {
       rightDecal.position.set(0.043, 0.90, 0.0);
       rightDecal.rotation.y = Math.PI / 2;
@@ -328,6 +332,7 @@ export class CamperCabinSystem {
 
     // Rear panel decal (facing +Z, centered on upper-middle rear lower panel above the bike tray)
     const rearDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.258), logoMat);
+    rearDecal.name = 'MintLogoDecalRear';
     rearDecal.position.set(0.0, 1.12, 2.416);
     vanRoot.add(rearDecal);
 
@@ -736,10 +741,10 @@ export class CamperCabinSystem {
     return best?.kind ?? null;
   }
 
-  /** 電力板顯示開關：初始關閉待機，觸控亮起彈出，關閉彈窗回待機。 */
-  public setPanelDisplayOn(on: boolean): void {
-    if (this.panelDisplayOn === on) { this.drawPowerPanel(); return; }
-    this.panelDisplayOn = on;
+  /** 電力面板常顯（Mo 2026-12-25）：不再有關閉待機，任何呼叫都保持
+   *  分析表亮著並重繪，避免舊路徑把面板打回黑屏。 */
+  public setPanelDisplayOn(_on: boolean): void {
+    this.panelDisplayOn = true;
     this.drawPowerPanel();
   }
 
@@ -980,11 +985,10 @@ export class CamperCabinSystem {
     // Subtle breathing glow on the 3D light touch panel rim
     const rimPulse = 0.72 + Math.sin(elapsed * 2.4) * 0.18;
     this.touchPanelRimMat.emissive.copy(this.tmpLightColor);
-    this.touchPanelRimMat.emissiveIntensity = !this.panelDisplayOn
-      ? 0.10 // 電力板待機：邊框微光提示可觸控，不亮整片
-      : this.power.interiorLightOn
-        ? (0.45 + b * 0.85) * rimPulse
-        : 0.22;
+    // 面板常顯，邊框呼吸光提示右側燈光盤可觸控（Mo 2026-12-25）
+    this.touchPanelRimMat.emissiveIntensity = this.power.interiorLightOn
+      ? (0.45 + b * 0.85) * rimPulse
+      : 0.30;
 
     if (this.avLedMat) {
       this.avLedMat.emissive.set(this.power.avPowerOn ? '#56f09e' : '#cc3a2b');
@@ -1198,9 +1202,7 @@ export class CamperCabinSystem {
         score: sPower + 0.15,
         target: {
           kind: 'power_panel',
-          label: this.panelDisplayOn
-            ? `整合電源燈光面板（太陽能 ${this.power.solarWatts}W・淨功率 ${this.powerReading?.netWatts ?? 0}W・電池 ${Math.round(this.power.batteryPercent)}%）• 按 E 調燈光顏色亮度`
-            : '電力板待機中 • 按 E 觸控開啟電力／燈光面板',
+          label: `電力分析面板（太陽能 ${this.power.solarWatts}W・淨功率 ${this.powerReading?.netWatts ?? 0}W・電池 ${Math.round(this.power.batteryPercent)}%・清水 ${Math.round(this.power.waterPercent)}%）• 按 E 點右側燈光盤調顏色亮度`,
         },
       });
     }
@@ -1302,28 +1304,9 @@ export class CamperCabinSystem {
     if (!ctx) return;
     const w = this.powerCanvas.width;
     const h = this.powerCanvas.height;
-    // 電力板初始關閉（Mo 2026-12-24）：待機黑屏，只留微光電源圖示
-    // 與觸控提示；觸控後才亮起完整電力資訊並彈出調節窗。
-    if (!this.panelDisplayOn) {
-      ctx.fillStyle = '#070b10';
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = 'rgba(90,120,150,0.35)';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(7, 7, w - 14, h - 14);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(150,190,220,0.55)';
-      ctx.font = '64px sans-serif';
-      ctx.fillText('⏻', w / 2, h / 2 - 6);
-      ctx.fillStyle = 'rgba(160,185,210,0.75)';
-      ctx.font = 'bold 30px sans-serif';
-      ctx.fillText('電力板待機中', w / 2, h / 2 + 52);
-      ctx.fillStyle = 'rgba(130,155,180,0.65)';
-      ctx.font = '24px sans-serif';
-      ctx.fillText('觸控開啟電力／燈光面板', w / 2, h / 2 + 94);
-      ctx.textAlign = 'left';
-      this.powerTex.needsUpdate = true;
-      return;
-    }
+    // 常顯電力分析（Mo 2026-12-25 恢復）：左太陽能／淨功率／負載明細／
+    // 電池清水／設備開關，右燈光觸控調整盤，同一面板一直亮著，
+    // 不再待機黑屏、不用點了才看得到充電資訊。
     const r = this.powerReading;
     const net = r?.netWatts ?? (this.power.solarWatts - this.power.loadWatts);
     ctx.fillStyle = '#0d1620';
@@ -1372,6 +1355,11 @@ export class CamperCabinSystem {
     ctx.strokeStyle = '#5a7d96'; ctx.lineWidth = 2; ctx.strokeRect(barX, barY, barW, barH);
     ctx.fillStyle = pct > 45 ? '#52e092' : pct > 20 ? '#f4b860' : '#ef5b4c';
     ctx.fillRect(barX + 3, barY + 3, Math.max(0, (barW - 6) * pct / 100), barH - 6);
+    // 清水水位條（與電池條一起常顯，Mo 2026-12-25）
+    ctx.fillStyle = '#1b2b38'; ctx.fillRect(barX, 332, barW, 12);
+    ctx.strokeStyle = '#5a7d96'; ctx.lineWidth = 1.5; ctx.strokeRect(barX, 332, barW, 12);
+    ctx.fillStyle = '#4db8e8';
+    ctx.fillRect(barX + 2, 334, Math.max(0, (barW - 4) * waterPct / 100), 8);
     // 設備開關
     const pills: [string, boolean][] = [
       ['車內燈', this.power.interiorLightOn],
@@ -1391,14 +1379,14 @@ export class CamperCabinSystem {
     });
     ctx.fillStyle = '#8ea4ba';
     ctx.font = '20px sans-serif';
-    ctx.fillText('點面板調燈光顏色與亮度', 28, 448);
+    ctx.fillText('👆 點右側燈光觸控盤調顏色與亮度', 28, 448);
 
-    // 右：燈光色盤
+    // 右：燈光觸控調整盤（與電力分析同一面板常顯，Mo 2026-12-25）
     const cx = 630, cy = 205, outerR = 92, innerR = 54;
     ctx.fillStyle = '#f4e6cf';
-    ctx.font = 'bold 28px sans-serif';
+    ctx.font = 'bold 27px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('車內燈光', cx, 52);
+    ctx.fillText('💡 燈光觸控盤', cx, 52);
     for (let i = 0; i < 36; i++) {
       const a0 = i / 36 * Math.PI * 2;
       const a1 = (i + 1.08) / 36 * Math.PI * 2;
@@ -1428,6 +1416,10 @@ export class CamperCabinSystem {
     ctx.fillStyle = this.power.interiorLightOn ? '#dce8f4' : '#7f92a6';
     ctx.font = 'bold 24px sans-serif';
     ctx.fillText(this.power.interiorLightOn ? `亮度 ${bpct}%` : '燈光已關', cx, 416);
+    // 觸控圖示與燈光盤放一起：一眼知道這裡可以點（Mo 2026-12-25）
+    ctx.fillStyle = '#f4c26b';
+    ctx.font = 'bold 23px sans-serif';
+    ctx.fillText('👆 點我調燈光', cx, 452);
     ctx.textAlign = 'left';
     this.powerTex.needsUpdate = true;
   }

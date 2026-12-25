@@ -1326,7 +1326,7 @@ export class CampervanController {
   /** 前門外站立點（下車後站的位置／靠近判定用）。 */
   public getFrontDoorExitPosition(side: FrontDoorSide): THREE.Vector3 {
     const s = side === 'driver' ? -1 : 1;
-    const local = new THREE.Vector3(s * 2.35, 0, -0.92);
+    const local = new THREE.Vector3(s * 1.8, 0, -0.92); // 自車前門外，不站到停放車旁（Mo 2026-12-25）
     this.root.updateMatrixWorld(true);
     local.applyMatrix4(this.root.matrixWorld);
     local.y = getSurfaceHeight(local.x, local.z, this.y);
@@ -2444,12 +2444,22 @@ export class CampervanController {
   /**
    * Returns world position right outside the sliding campervan door (local +X side).
    */
+  /** 滑門外站立點（van-local）：滑門外走道中段，看得見自車門。 */
+  public doorExitLocal = { x: 1.85, z: 0.25 };
+
   public getDoorExitPosition(): THREE.Vector3 {
-    const localDoor = new THREE.Vector3(2.15, 0, 0.25);
+    const localDoor = new THREE.Vector3(this.doorExitLocal.x, 0, this.doorExitLocal.z);
     this.root.updateMatrixWorld(true);
     localDoor.applyMatrix4(this.root.matrixWorld);
     localDoor.y = getSurfaceHeight(localDoor.x, localDoor.z, this.y);
     return localDoor;
+  }
+
+  /** 滑門白點瞄準點：門板表面（不是門外站立點）。 */
+  public getDoorAimPosition(): THREE.Vector3 {
+    const local = new THREE.Vector3(1.04, 1.3, this.doorExitLocal.z);
+    this.root.updateMatrixWorld(true);
+    return local.applyMatrix4(this.root.matrixWorld);
   }
 
   public distanceToDoor(px: number, pz: number): number {

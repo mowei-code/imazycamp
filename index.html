@@ -509,7 +509,7 @@
     /* 版權宣告（Mo 2026-12-23 紅線指定）：「開始旅程」正下方，
        白色小字置中；陰影只為在草地／路面背景上讀得清楚，
        不做底框、不擋首頁拖曳。文字由 src/version.ts 常數填入，
-       每次更新版本遞增 GAME_VERSION（v.001 → v.002 → v.003 → v.004 → v.005 → v.006 …）。 */
+       每次更新版本遞增 GAME_VERSION（v.001 → v.002 → v.003 → v.004 → v.005 → v.006 → v.007 → v.008 → v.009 …）。 */
     .title-copyright {
       margin-top: 12px;
       color: #fff;
@@ -2117,7 +2117,8 @@
     }
 
     .light-wheel-title {
-      font-size: 16px;
+      font-size: 15px;
+      white-space: nowrap;
       font-weight: 700;
       letter-spacing: 0.06em;
       color: var(--amber-glow);
@@ -2143,6 +2144,23 @@
     .light-close-x:hover {
       background: rgba(244, 184, 96, 0.24);
       border-color: var(--amber-glow);
+    }
+
+    .light-power-summary {
+      width: 100%;
+      box-sizing: border-box;
+      background: rgba(13, 22, 32, 0.72);
+      border: 1px solid rgba(120, 180, 220, 0.38);
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--cream);
+      text-align: left;
+    }
+
+    .light-power-summary strong {
+      color: #6ef2a8;
     }
 
     .light-wheel-stage {
@@ -3941,7 +3959,7 @@
     <!-- 版權宣告（Mo 2026-12-23）：紅線位置、「開始旅程」正下方白色小字。
          靜態文字為 bundle 載入前備援；載入後 main.ts 以 src/version.ts
          的 COPYRIGHT_NOTICE 覆寫，版本遞增只改該常數。 -->
-    <div id="title-copyright" class="title-copyright">版權宣告：imazylab v.006</div>
+    <div id="title-copyright" class="title-copyright">版權宣告：imazylab v.017</div>
   </div>
 
   <!-- 選角：客廳左側橢圓透明按鈕（主頁不放，2026-12-15 Mo） -->
@@ -4038,10 +4056,14 @@
       <div class="light-wheel-header">
         <div class="light-wheel-title-wrap">
           <span id="light-color-swatch" class="light-color-swatch"></span>
-          <span class="light-wheel-title">車內燈光色盤</span>
+          <span class="light-wheel-title">⚡ 電力分析＋💡 燈光盤</span>
         </div>
         <button id="btn-light-close" class="light-close-x" type="button" aria-label="關閉色盤">✕</button>
       </div>
+
+      <!-- 電力分析與燈光盤放一起（Mo 2026-12-25）：點面板彈窗上方常顯
+           太陽能／淨功率／負載／電池清水，下方才是燈光調整盤 -->
+      <div id="light-power-summary" class="light-power-summary" aria-label="電力分析摘要"></div>
 
       <div class="light-wheel-stage">
         <canvas id="light-wheel-canvas" width="212" height="212"></canvas>
