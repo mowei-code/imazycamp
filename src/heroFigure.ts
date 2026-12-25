@@ -351,8 +351,8 @@ export function buildHeroOutfit(rig: RiggedFigure, gender: HeroGender): { groups
     const g = new THREE.Group();
     const shell = mesh(new THREE.SphereGeometry(1, 22, 16),
       new THREE.MeshStandardMaterial({ color: MINT_DARK, roughness: 0.9, side: THREE.DoubleSide }),
-      0, -0.06, -0.008);
-    shell.scale.set(0.205, 0.3, 0.15);
+      0, 0.01, -0.008);
+    shell.scale.set(0.205, 0.23, 0.15); // 下襬不包住大腿，坐沙發不變綠蛋（Mo 2026-12-25）
     g.add(shell);
     const collar = mesh(new THREE.TorusGeometry(0.085, 0.026, 10, 22), mat(MINT_DEEP, 0.9),
       0, 0.225, 0.01);
@@ -378,7 +378,7 @@ export function buildHeroOutfit(rig: RiggedFigure, gender: HeroGender): { groups
       g.add(flap);
     }
     const hem = mesh(new THREE.TorusGeometry(0.19, 0.018, 8, 26), mat(MINT_DEEP, 0.92),
-      0, -0.345, -0.005);
+      0, -0.2, -0.005);
     hem.rotation.x = Math.PI / 2;
     hem.scale.set(1, 0.74, 1);
     g.add(hem);

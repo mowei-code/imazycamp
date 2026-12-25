@@ -201,13 +201,24 @@ export class RoadsideEcologySystem {
       this.obstacles.push({ x: vp.x - 1.6, z: bench.position.z, radius: 0.85, label: '觀景長椅' });
 
       const sign = new THREE.Group();
+      // 牌柱分開不穿插（Mo 2026-12-25）：木柱退到牌面後方，
+      // 橫支架齊平接牌背與柱面，柱身不穿過解說牌中心。
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.7, 7), woodDark);
-      post.position.y = 0.85; post.castShadow = true; sign.add(post);
+      post.position.set(0, 0.85, -0.17); post.castShadow = true; sign.add(post);
       const board = new THREE.Mesh(
         new THREE.BoxGeometry(1.9, 1.05, 0.08),
         new THREE.MeshStandardMaterial({ map: signTexture(vp.name, vp.sub), roughness: 0.85 }),
       );
       board.position.y = 1.55; board.castShadow = true; sign.add(board);
+      // 背面同文案牌夾住木柱（雙面夾柱）：兩面字都不被柱擋。
+      const backBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 1.05, 0.08),
+        new THREE.MeshStandardMaterial({ map: signTexture(vp.name, vp.sub), roughness: 0.85 }),
+      );
+      backBoard.position.set(0, 1.55, -0.34);
+      backBoard.rotation.y = Math.PI;
+      backBoard.castShadow = true;
+      sign.add(backBoard);
       sign.position.set(vp.x + 4.3, padY + 0.08, padZ - vp.side * 1.4);
       sign.rotation.y = vp.side > 0 ? Math.PI : 0; // 面向來車／步道
       this.group.add(sign);

@@ -273,8 +273,9 @@ function buildCharger(parent: THREE.Group, lot: PaidParkingLot, stall: PaidParki
     mat(0x14181e, 0.6));
   cable.castShadow = true;
   g.add(cable);
-  // 標示牌由充電座頂部雙短柱固定（不再浮空），編號牌貼機身正面
-  for (const px of [-0.24, 0.24]) cyl(g, 0.022, 0.4, px, 1.72, 0, 0x6b7682, 0.35);
+  // 標示牌由充電座頂部雙短柱固定（不再浮空），編號牌貼機身正面；
+  // 柱頂齊平牌底，不穿進牌面（Mo 2026-12-25 牌柱不穿插）
+  for (const px of [-0.24, 0.24]) cyl(g, 0.022, 0.34, px, 1.70, 0, 0x6b7682, 0.35);
   plaque(g, '⚡ Type 2・CCS2', 0.78, 0.22, 0, 1.98, 0, 0, 'rgba(10,70,60,0.96)');
   plaque(g, `${stall.index + 1} 號充電座`, 0.52, 0.16, 0, 0.3, 0.235, 0, 'rgba(20,60,120,0.96)');
 }
@@ -451,21 +452,26 @@ export class PaidParkingSystem {
     // 閘門牌：雙立柱＋實體牌面，立在開口外側圍籬邊，不浮在車道上方
     const pose = gateSignPose(lot);
     for (const [px, pz] of pose.poles) {
-      // 柱身退到牌面後方，不遮字
-      const bx = px - Math.sin(pose.ry) * 0.09, bz = pz - Math.cos(pose.ry) * 0.09;
+      // 牌柱分開不穿插（Mo 2026-12-25 山頂停車說明牌）：柱退到牌背後
+      // 0.13m（舊 0.09 柱面穿過背面字面），支架齊平連接不遮字。
+      const bx = px - Math.sin(pose.ry) * 0.13, bz = pz - Math.cos(pose.ry) * 0.13;
       cyl(g, 0.055, 3.15, bx, gy + 1.575, bz, 0x6b7682, 0.35);
       box(g, 0.34, 0.1, 0.34, bx, gy + 0.05, bz, 0x394353, { rough: 0.6 });
     }
     const gateBoard = new THREE.Group();
     gateBoard.position.set(pose.x, gy + 2.55, pose.z); gateBoard.rotation.y = pose.ry;
     gateBoard.name = 'parking-gate-sign'; g.add(gateBoard);
-    const boardBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.15, 0.07), mat(0x394353, 0.5));
-    boardBack.castShadow = true; boardBack.receiveShadow = true; gateBoard.add(boardBack);
+    // 雙面夾柱：前後兩塊牌夾住雙柱，兩面字都不被柱擋、柱不穿牌
+    for (const bz of [0, -0.26]) {
+      const boardBack = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.15, 0.07), mat(0x394353, 0.5));
+      boardBack.position.z = bz;
+      boardBack.castShadow = true; boardBack.receiveShadow = true; gateBoard.add(boardBack);
+    }
     const boardTex = signTexture([`🅿 ${lot.shortName}・充電`, `出場繳費 NT$${lot.fee}／次・充電 NT$12／度`], 'rgba(20,60,120,0.97)');
-    for (const side of [1, -1]) {
+    for (const [fz, flip] of [[0.041, false], [-0.301, true]] as const) {
       const face = new THREE.Mesh(new THREE.PlaneGeometry(3.14, 1.09),
         new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.55 }));
-      face.position.z = side * 0.041; if (side < 0) face.rotation.y = Math.PI;
+      face.position.z = fz; if (flip) face.rotation.y = Math.PI;
       gateBoard.add(face);
     }
     // 繳費機（閘口旁場內邊緣；建模與碰撞共用 paymentPose，不壓開口邊線）
@@ -473,7 +479,7 @@ export class PaidParkingSystem {
     box(g, 0.6, 1.35, 0.5, payX, gy + 0.68, payZ, 0x394353, { rough: 0.45 });
     box(g, 0.44, 0.34, 0.04, payX, gy + 1.08, payZ, 0x9fe4ff, { emissive: 0x5fb6dd, cast: false });
     box(g, 0.34, 0.06, 0.04, payX, gy + 0.78, payZ, 0x11161c, { cast: false });
-    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.28, payX + px, gy + 1.47, payZ, 0x6b7682, 0.35);
+    for (const px of [-0.2, 0.2]) cyl(g, 0.02, 0.24, payX + px, gy + 1.45, payZ, 0x6b7682, 0.35); // 柱頂齊平牌底不穿插
     plaque(g, '🎫 繳費機', 0.68, 0.22, payX, gy + 1.68, payZ, 0, 'rgba(20,32,28,0.96)');
     // 自動販賣機（角落不擋通道，比照家前停車場）
     if (!summit) {

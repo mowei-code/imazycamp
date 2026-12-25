@@ -82,6 +82,7 @@ export class CabinLightPanelUI {
   private btnCloseTopEl: HTMLButtonElement;
   private btnDoneEl: HTMLButtonElement;
   private presetsWrapEl: HTMLElement;
+  private powerSummaryEl: HTMLElement | null;
 
   private callbacks: LightPanelCallbacks;
   private visible = false;
@@ -110,6 +111,7 @@ export class CabinLightPanelUI {
     this.btnCloseTopEl = document.getElementById('btn-light-close') as HTMLButtonElement;
     this.btnDoneEl = document.getElementById('btn-light-done') as HTMLButtonElement;
     this.presetsWrapEl = document.getElementById('light-presets-row')!;
+    this.powerSummaryEl = document.getElementById('light-power-summary');
 
     this.renderWheelBitmap();
     this.buildPresetButtons();
@@ -119,6 +121,12 @@ export class CabinLightPanelUI {
 
   public isOpen(): boolean {
     return this.visible;
+  }
+
+  /** 電力分析摘要與燈光盤同框（Mo 2026-12-25）：main 餵即時太陽能／
+   *  淨功率／負載／電池清水，彈窗上方常顯，不再只剩燈光盤。 */
+  public setPowerSummary(html: string): void {
+    if (this.powerSummaryEl) this.powerSummaryEl.innerHTML = html;
   }
 
   public open(hexColor: string, brightness: number, on: boolean): void {

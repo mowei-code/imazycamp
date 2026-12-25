@@ -91,8 +91,11 @@ export class Phase2Scenery {
 
     const makeSign = (x: number, z: number, yaw: number, lines: string[], scale = 1) => {
       const y = getTerrainHeight(x, z);
+      // 牌柱分開不穿插（Mo 2026-12-25）：木柱退到牌面後方 0.19m，
+      // 橫支架齊平接牌背與柱面，柱身不穿牌面、背面字不被柱擋。
+      const nx = Math.sin(yaw), nz = Math.cos(yaw);
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.4, 8), std(WOOD_DARK, 0.9));
-      post.position.set(x, y + 1.1, z);
+      post.position.set(x - nx * 0.19, y + 1.1, z - nz * 0.19);
       post.castShadow = true;
       g.add(post);
       const boardMat = new THREE.MeshStandardMaterial({ map: signTexture(lines), roughness: 0.85 });
@@ -101,13 +104,15 @@ export class Phase2Scenery {
       board.rotation.y = yaw;
       board.castShadow = true;
       g.add(board);
-      // 背面同文案（下山也看得到）
-      const back = new THREE.Mesh(new THREE.PlaneGeometry(2.3 * scale, 1.3 * scale), boardMat);
-      back.position.set(x - Math.sin(yaw) * 0.056, y + 2.15, z - Math.cos(yaw) * 0.056);
-      back.rotation.y = yaw + Math.PI;
-      g.add(back);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.5 * scale, 0.08, 0.5), std('#2e3a3f', 0.7, 0.3));
-      cap.position.set(x, y + 2.15 + 0.72 * scale, z);
+      // 背面同文案牌夾住木柱（雙面夾柱，下山也看得到）：
+      // 柱在兩牌之間，兩面字都不被柱擋、柱不穿任何一面。
+      const backBoard = new THREE.Mesh(new THREE.BoxGeometry(2.3 * scale, 1.3 * scale, 0.1), boardMat);
+      backBoard.position.set(x - nx * 0.38, y + 2.15, z - nz * 0.38);
+      backBoard.rotation.y = yaw + Math.PI;
+      backBoard.castShadow = true;
+      g.add(backBoard);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.5 * scale, 0.08, 0.58), std('#2e3a3f', 0.7, 0.3));
+      cap.position.set(x - nx * 0.19, y + 2.15 + 0.72 * scale, z - nz * 0.19);
       cap.rotation.y = yaw;
       g.add(cap);
     };
@@ -604,19 +609,19 @@ export class Phase2Scenery {
   /** 全域碰撞障礙：里程路標桿、觀景點木牌/長椅/護欄、停車格三角錐。 */
   public getObstacles(): Obstacle[] {
     const obs: Obstacle[] = [
-      { x: VIEWPOINT_SIGN.x, z: VIEWPOINT_SIGN.z, radius: 0.22, label: '觀景點木牌' },
+      { x: VIEWPOINT_SIGN.x, z: VIEWPOINT_SIGN.z, radius: 0.34, label: '觀景點木牌' },
       { x: VIEWPOINT_PARK.x + 5.4, z: VIEWPOINT_PARK.z - 1.5, radius: 0, hw: 0.32, hl: 0.98, label: '長椅' },
       { x: VIEWPOINT_PARK.x + 7.1, z: VIEWPOINT_PARK.z, radius: 0, hw: 0.14, hl: 4.2, label: '觀景護欄' },
       ...this.beachConePositions().map((pt) => ({ ...pt, radius: 0.24, label: '停車格三角錐' })),
     ];
     for (const frac of [0.25, 0.5, 0.75]) {
       const pt = milestoneSignPos(frac);
-      obs.push({ x: pt.x, z: pt.z, radius: 0.22, label: '里程路標' });
+      obs.push({ x: pt.x, z: pt.z, radius: 0.34, label: '里程路標' });
     }
     // 環山公路出入口與風景路標桿（與建模同一位置公式）
     {
       const entry = mountainRoadPointAtArc(5);
-      obs.push({ x: entry.x + entry.dz * 9.8, z: entry.z - entry.dx * 9.8, radius: 0.22, label: '環山公路路標' });
+      obs.push({ x: entry.x + entry.dz * 9.8, z: entry.z - entry.dx * 9.8, radius: 0.34, label: '環山公路路標' });
     }
     // 雙線道金屬護欄：每 6m 一段 OBB（與建模同一缺口邏輯），
     // 人車撞到停住滑開，不穿出路外。

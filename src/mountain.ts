@@ -138,8 +138,15 @@ export class MountainSystem {
 
     // --- Wooden signposts (same warm wood + cream paint as the camp gear) ---
     const makeSignpost = (x: number, z: number, yaw: number, lines: string[], scale = 1) => {
+      // 牌柱分開不穿插（Mo 2026-12-25 山頂停車說明牌木頭穿插）：
+      // 木柱退到牌面後方 0.19m，兩支橫支架齊平接牌背與柱面，
+      // 柱身不再穿過牌面中心。
+      const nx = Math.sin(yaw), nz = Math.cos(yaw);
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.4, 8), std(WOOD_DARK, 0.9));
-      add(post, x, z, 1.1);
+      post.position.set(x - nx * 0.19, getTerrainHeight(x, z) + 1.1, z - nz * 0.19);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      g.add(post);
       const board = new THREE.Mesh(
         new THREE.BoxGeometry(2.2 * scale, 1.25 * scale, 0.1),
         new THREE.MeshStandardMaterial({ map: makeSignTexture(lines), roughness: 0.85 })
@@ -148,9 +155,19 @@ export class MountainSystem {
       board.rotation.y = yaw;
       board.castShadow = true;
       g.add(board);
+      // 背面同文案牌夾住木柱（雙面夾柱）：柱在兩牌之間，
+      // 兩面字都不被柱擋、柱不穿任何一面。
+      const backBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2 * scale, 1.25 * scale, 0.1),
+        new THREE.MeshStandardMaterial({ map: makeSignTexture(lines), roughness: 0.85 })
+      );
+      backBoard.position.set(x - nx * 0.38, getTerrainHeight(x, z) + 2.15, z - nz * 0.38);
+      backBoard.rotation.y = yaw + Math.PI;
+      backBoard.castShadow = true;
+      g.add(backBoard);
       // Small roof cap so the sign reads as a trail marker, not a billboard
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4 * scale, 0.08, 0.5), std(SLATE, 0.7, 0.3));
-      cap.position.set(x, getTerrainHeight(x, z) + 2.15 + 0.7 * scale, z);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4 * scale, 0.08, 0.58), std(SLATE, 0.7, 0.3));
+      cap.position.set(x - nx * 0.19, getTerrainHeight(x, z) + 2.15 + 0.7 * scale, z - nz * 0.19);
       cap.rotation.y = yaw;
       cap.castShadow = true;
       g.add(cap);
@@ -686,7 +703,7 @@ export class MountainSystem {
     // （舊帶 cy+1.1 起，入口轉彎車 y=25.6 就撞北緣護欄盒）。
     const deckObs = (o: Obstacle): Obstacle => ({ ...o, minY: cy + 1.55, maxY: cy + 1.8 });
     const obs: Obstacle[] = [
-      { x: MOUNTAIN_SIGN.x, z: MOUNTAIN_SIGN.z, radius: 0.22, label: '路牌' },
+      { x: MOUNTAIN_SIGN.x, z: MOUNTAIN_SIGN.z, radius: 0.34, label: '路牌' },
       deckObs({ x: MOUNTAIN_WASHROOM.x, z: MOUNTAIN_WASHROOM.z, radius: 0, hw: 1.75, hl: 1.35, label: '盥洗間' }),
       deckObs({ x: MOUNTAIN_WATER_TAP.x, z: MOUNTAIN_WATER_TAP.z, radius: 0.45, label: '取水龍頭' }),
       deckObs({ x: MOUNTAIN_POWER_POST.x, z: MOUNTAIN_POWER_POST.z, radius: 0.45, label: '電源樁' }),

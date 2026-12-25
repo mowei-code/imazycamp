@@ -564,8 +564,11 @@ export class ScenerySystem {
 
     // ================= 6. Wooden signposts (visual guide, no interaction) =================
     const makeSignpost = (x: number, z: number, yaw: number, lines: string[]) => {
+      // 牌柱分開不穿插（Mo 2026-12-25）：木柱退到牌面後方 0.19m，
+      // 橫支架齊平接牌背與柱面，柱身不穿過牌面中心。
+      const nx = Math.sin(yaw), nz = Math.cos(yaw);
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.4, 8), std(WOOD_DARK, 0.9));
-      post.position.set(x, getTerrainHeight(x, z) + 1.1, z);
+      post.position.set(x - nx * 0.19, getTerrainHeight(x, z) + 1.1, z - nz * 0.19);
       post.castShadow = true;
       g.add(post);
       const board = new THREE.Mesh(
@@ -576,8 +579,17 @@ export class ScenerySystem {
       board.rotation.y = yaw;
       board.castShadow = true;
       g.add(board);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.5), std(SLATE, 0.7, 0.3));
-      cap.position.set(x, getTerrainHeight(x, z) + 2.85, z);
+      // 背面同文案牌夾住木柱（雙面夾柱）：兩面字都不被柱擋。
+      const backBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 1.25, 0.1),
+        new THREE.MeshStandardMaterial({ map: makeSignTexture(lines), roughness: 0.85 })
+      );
+      backBoard.position.set(x - nx * 0.38, getTerrainHeight(x, z) + 2.15, z - nz * 0.38);
+      backBoard.rotation.y = yaw + Math.PI;
+      backBoard.castShadow = true;
+      g.add(backBoard);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 0.58), std(SLATE, 0.7, 0.3));
+      cap.position.set(x - nx * 0.19, getTerrainHeight(x, z) + 2.85, z - nz * 0.19);
       cap.rotation.y = yaw;
       cap.castShadow = true;
       g.add(cap);
