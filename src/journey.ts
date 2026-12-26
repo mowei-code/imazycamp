@@ -1719,6 +1719,11 @@ export class JourneySystem {
   /** 家前停車場收費閘門欄杆（完整跨開口，車靠近自動往上抬）。 */
   private homeGateArm: THREE.Group | null = null;
   public homeGateOpen01 = 0;
+  /** 閘桿本體動態碰撞（2026-12-26 Mo 人騎單車穿桿）：桿放下擋
+   *  車／單車／步行／夥伴，抬起超過 0.72 移開放行，update 切換。 */
+  public homeGateArmObstacle: Obstacle = {
+    x: 200.2, z: -18.35, radius: 0, hw: 0.09, hl: 4.15, label: '收費閘門欄杆',
+  };
   /** 出場未繳費時 main 鎖住閘門不抬起欄杆（2026-12-17 Mo：離開要繳費）。 */
   public homeGateHold = false;
   public coffeeArmCount = 0;
@@ -5593,6 +5598,15 @@ export class JourneySystem {
     return true;
   }
 
+  /** 進車門／車廂時收起器材勾選面板，不讓面板擋住車門點按與畫面。 */
+  public hideGearSelectionPanel(): void {
+    if (!this.selectionOpen) return;
+    this.selectionOpen = false;
+    this.gearSelectionEl.style.display = 'none';
+    this.applyChecklistVisibility();
+    this.updateReselectVisibility();
+  }
+
   private renderGearSelection(): void {
     const rows = JOURNEY_ITEMS.map((item) => {
       const checked = this.selected.has(item.id) ? ' checked' : '';
@@ -6077,9 +6091,12 @@ export class JourneySystem {
       return hit;
     }
     if (this.stage === 'garage') {
-      if (this.selectionOpen || !this.selectionConfirmed) return null;
+      // 三扇車門任何時候都能開（2026-12-26 Mo：車庫白點正駕駛門點不開）：
+      // 器材清單開啟／未確認時舊版整段 return null，白點指著駕駛門
+      // 也沒有指令、點按被清單面板吃掉。器材候選仍只在確認後給，
+      // 車門候選不受清單狀態限制。
       const cands: Cand[] = [];
-      for (const item of JOURNEY_ITEMS) {
+      for (const item of this.selectionConfirmed && !this.selectionOpen ? JOURNEY_ITEMS : []) {
         if (this.loaded.has(item.id)) continue;
         const selected = this.selected.has(item.id);
         cands.push({
@@ -6095,7 +6112,7 @@ export class JourneySystem {
       // 車庫隨時可開門進去操作（2026-12-13 Mo）：駕駛門／副駕門／側滑門
       // 不受清單限制，白點指到車門立即出指令；只給玩家所在側的門。
       if (doors) {
-        if (doors.playerSideX < 0.6 && doors.playerSideX > -2.3) {
+        if (doors.playerSideX < 0.6 && doors.playerSideX > -3.4) {
           cands.push({
             id: 'door:driver',
             label: this.allLoaded()
@@ -6104,7 +6121,7 @@ export class JourneySystem {
             pos: doors.driver, radius: 0.95, maxDist: 7,
           });
         }
-        if (doors.playerSideX > 0.6 && doors.playerSideX < 2.3) {
+        if (doors.playerSideX > 0.6 && doors.playerSideX < 3.4) {
           cands.push({
             id: 'door:passenger',
             label: '按 E 開門坐上副駕駛座',
@@ -6117,6 +6134,18 @@ export class JourneySystem {
           });
         }
       }
+      // 站在車門旁，車門指令絕對優先（2026-12-25 Mo 全面檢修）：
+      // 以前白點穿過車窗指到後方貨架器材，滑門前只出「取用木柴」，
+      // 車門像壞掉一樣點不開。人已在門邊 2.8m 內就先給最近的門，
+      // 貨架器材要離開車門、走到貨架前才出指令，互不搶。
+      let nearDoor: Cand | null = null;
+      let nearDoorDist = Infinity;
+      for (const c of cands) {
+        if (!c.id.startsWith('door:')) continue;
+        const d = Math.hypot(px - c.pos.x, pz - c.pos.z);
+        if (d < 2.8 && d < nearDoorDist) { nearDoorDist = d; nearDoor = c; }
+      }
+      if (nearDoor) return { id: nearDoor.id, label: nearDoor.label };
       const hit = pick(cands);
       if (hit) return hit;
       // 靠近保底：人已站在器材／車門旁邊時不用精確瞄準也出指令（觸控友善）。
@@ -6125,9 +6154,9 @@ export class JourneySystem {
       let nearScore = Infinity;
       for (const c of cands) {
         const d = Math.hypot(px - c.pos.x, pz - c.pos.z);
-        const limit = c.id.startsWith('door:') ? 2.6 : 3.1;
+        const limit = c.id.startsWith('door:') ? 2.8 : 3.1;
         if (d >= limit) continue;
-        const score = d + (c.id.startsWith('unselected:') ? 10 : 0);
+        const score = d + (c.id.startsWith('unselected:') ? 10 : 0) + (c.id.startsWith('door:') ? -5 : 0);
         if (score < nearScore) { nearScore = score; near = c; }
       }
       return near ? { id: near.id, label: near.label } : null;
@@ -6161,12 +6190,36 @@ export class JourneySystem {
           radius: 1.1, maxDist: 8,
         });
       }
+      // 公路／商店／回程三扇門都要能開（2026-12-25 Mo 全面檢修）：
+      // 以前這段只有駕駛門，副駕門與側滑門走到門前完全沒指令，
+      // 看起來像車門壞掉。與車庫同一規則：只給玩家所在側的門，
+      // 站在門邊 3.0m 內車門優先，店內商品／櫃檯不能隔著車身搶指令。
       if (doors) {
-        cands.push({
-          id: 'door:driver', label: this.stage === 'returning' ? '按 E 開門坐上駕駛座，繼續回家' : '按 E 開門坐上駕駛座，繼續往營地',
-          pos: doors.driver, radius: 1.0, maxDist: 8,
-        });
+        if (doors.playerSideX < 0.6 && doors.playerSideX > -3.4) {
+          cands.push({
+            id: 'door:driver', label: this.stage === 'returning' ? '按 E 開門坐上駕駛座，繼續回家' : '按 E 開門坐上駕駛座，繼續往營地',
+            pos: doors.driver, radius: 1.0, maxDist: 8,
+          });
+        }
+        if (doors.playerSideX > 0.6 && doors.playerSideX < 3.4) {
+          cands.push({
+            id: 'door:passenger', label: '按 E 開門坐上副駕駛座',
+            pos: doors.passenger, radius: 1.0, maxDist: 8,
+          });
+          cands.push({
+            id: 'door:cabin', label: '按 E 打開側滑門進入車廂',
+            pos: doors.cabin, radius: 1.1, maxDist: 8,
+          });
+        }
       }
+      let nearDoor: Cand | null = null;
+      let nearDoorDist = Infinity;
+      for (const c of cands) {
+        if (!c.id.startsWith('door:')) continue;
+        const d = Math.hypot(px - c.pos.x, pz - c.pos.z);
+        if (d < 3.0 && d < nearDoorDist) { nearDoorDist = d; nearDoor = c; }
+      }
+      if (nearDoor) return { id: nearDoor.id, label: nearDoor.label };
       const hit = pick(cands);
       if (hit) return hit;
       let near: Cand | null = null;
@@ -6174,8 +6227,9 @@ export class JourneySystem {
       for (const c of cands) {
         const d = Math.hypot(px - c.pos.x, pz - c.pos.z);
         if (d >= 3.4) continue;
-        // 商品優先於櫃檯：站在商品旁先出購買指令，不被櫃檯搶走
-        const score = d + (c.id.startsWith('shop:') ? 0.8 : 0);
+        // 商品優先於櫃檯：站在商品旁先出購買指令，不被櫃檯搶走；
+        // 車門再優先於商品（人站在門邊就是要上車）。
+        const score = d + (c.id.startsWith('shop:') ? 0.8 : 0) + (c.id.startsWith('door:') ? -5 : 0);
         if (score < nearScore) { nearScore = score; near = c; }
       }
       return near ? { id: near.id, label: near.label } : null;
@@ -6459,6 +6513,8 @@ export class JourneySystem {
       for (const pt of this.connectorTreeObstacles) circ(pt.x, pt.z, 0.34, '松樹');
       box(HIGHWAY_X, -1518, 5.2, 0.3, '緩衝擋牆');
     }
+    // 家前停車場閘桿本體（動態參照，update 依開合切換位置）
+    obs.push(this.homeGateArmObstacle);
     return obs;
   }
 
@@ -6613,10 +6669,16 @@ export class JourneySystem {
       sm.color.set(sensed ? 0x51e07a : 0xff5a4e);
       sm.emissive.set(sensed ? 0x1fae4e : 0xff2d1e);
     }
-    // 家前停車場閘門：進場車靠近 8m 內欄杆自動往上抬；出場未繳費 main 鎖住
+    // 家前停車場閘門：車／步行／騎單車靠近 8m 內欄杆自動往上抬；
+    // 出場未繳費 main 鎖住。感應含玩家本人（2026-12-26 Mo：繳費後
+    // 騎單車到閘門桿也要抬起，不能只認露營車讓人穿桿或卡桿前）。
     {
-      const dist = Math.hypot(this.vanRoot.position.x - HOME_PARK_GATE.x,
+      let dist = Math.hypot(this.vanRoot.position.x - HOME_PARK_GATE.x,
         this.vanRoot.position.z - HOME_PARK_GATE.z);
+      if (this.doorSensorPos.active) {
+        dist = Math.min(dist, Math.hypot(this.doorSensorPos.x - HOME_PARK_GATE.x,
+          this.doorSensorPos.z - HOME_PARK_GATE.z));
+      }
       const target = dist < 8 && !this.homeGateHold ? 1 : 0;
       const step = dt / 1.4;
       this.homeGateOpen01 = THREE.MathUtils.clamp(
@@ -6625,6 +6687,14 @@ export class JourneySystem {
       const e = this.homeGateOpen01 * this.homeGateOpen01 * (3 - 2 * this.homeGateOpen01);
       // 欄杆沿 -z 完整跨開口，開啟時整支往上抬起（Mo 2026-12-19/20 確認）
       if (this.homeGateArm) this.homeGateArm.rotation.x = e * 1.45;
+      // 桿未抬到位就是實體障礙擋人車；抬起後移開不擋通道。
+      if (this.homeGateOpen01 < 0.72) {
+        this.homeGateArmObstacle.x = 200.2;
+        this.homeGateArmObstacle.z = -18.35;
+      } else {
+        this.homeGateArmObstacle.x = 9999;
+        this.homeGateArmObstacle.z = 9999;
+      }
     }
     // 機器人店員揮手迎客（兩店相位錯開）
     for (const clerk of this.clerkJoints) {
