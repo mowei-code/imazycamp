@@ -3,7 +3,7 @@ import type { CabinPowerState, WeatherType } from './types';
 import { CABIN_PACKAGE, computeCabinPower, type CabinPowerReading } from './cabinPackage';
 
 export interface CabinInteractionTarget {
-  kind: 'power_panel' | 'light_touch_panel' | 'av_system' | 'faucet' | 'bunk_bed' | 'driver_seat' | 'passenger_seat' | 'exit_door' | 'dinette_seat';
+  kind: 'power_panel' | 'light_touch_panel' | 'av_system' | 'faucet' | 'bunk_bed' | 'driver_seat' | 'passenger_seat' | 'exit_door' | 'dinette_seat' | 'dinette_table';
   label: string;
 }
 
@@ -107,6 +107,13 @@ export class CamperCabinSystem {
    *  清水／負載與右側燈光觸控盤同一面板一直亮著，不再待機黑屏，
    *  點面板才彈出燈光調節窗，關窗面板仍常顯。 */
   public panelDisplayOn = true;
+  /** 摺疊餐桌（Mo 2026-12-25）：預設翻收在長椅尾端直立，不擋人、
+   *  不穿大腿；碰桌子攤開成餐桌，再碰翻收回去。 */
+  public tableFolded = true;
+  private tableFoldAlpha = 1; // 1=收起 0=攤開
+  private tableGroup = new THREE.Group();
+  private tableLegMesh: THREE.Object3D | null = null;
+  private tableTopItems: THREE.Object3D[] = [];
   private passengerSeatGroup = new THREE.Group();
   private driverSeatGroup = new THREE.Group();
   private tvScreenPlane: THREE.Mesh | null = null;
@@ -243,6 +250,40 @@ export class CamperCabinSystem {
       }
     });
 
+
+    // 餐桌區佈局合理間距（Mo 2026-12-25 人穿物品）：原長椅只有
+    // 0.48m 長，夥伴被放在椅外 z=0.64 貼著雙層床梯子，梯子又在
+    // 餐桌旁走道，畫面上梯桿穿過人。長椅／靠背／椅座加長到
+    // 0.94m（z -0.32~0.62）兩人各有座位；桌面加長到 0.84m；
+    // 扶手移到長椅兩端、椅腳跟著外移；梯子移到床尾段
+    // （z 1.86~2.12）遠離餐桌與坐著的人，護欄在梯子處留開口。
+    {
+      const layout: Record<string, (o: THREE.Object3D) => void> = {
+        DinetteSeatCushion: (o) => { o.scale.z = 1.95; o.position.z = 0.15; },
+        DinetteBackCushion: (o) => { o.scale.z = 1.95; o.position.z = 0.15; },
+        LoungeChairBase: (o) => { o.scale.z = 1.9; o.position.z = 0.15; },
+        LoungeArmF: (o) => { o.position.z = -0.34; },
+        LoungeArmB: (o) => { o.position.z = 0.64; },
+        DinetteTableTop: (o) => { o.scale.z = 1.45; o.position.z = 0.15; },
+        DinetteLeg: (o) => { o.position.z = 0.15; this.tableLegMesh = o; },
+        DinetteBasePlate: (o) => { o.position.z = 0.15; },
+        DinetteMug1: (o) => { o.position.set(-0.30, 1.165, -0.08); },
+        DinetteMug2: (o) => { o.position.set(-0.30, 1.165, 0.38); },
+        LadderStileL: (o) => { o.position.z = 1.86; },
+        LadderStileR: (o) => { o.position.z = 2.12; },
+        BunkGuardRailTop: (o) => { o.scale.z = 0.62; o.position.z = 1.34; },
+        'BunkGuardPost_1.78': (o) => { o.visible = false; },
+        'BunkGuardPost_2.08': (o) => { o.visible = false; },
+      };
+      upgradesModel.traverse((o) => {
+        const fn = layout[o.name];
+        if (fn) fn(o);
+        if (o.name.startsWith('LadderRung_')) o.position.z = 1.99;
+        if (o.name.startsWith('LoungeLeg_')) {
+          o.position.z = o.position.z < 0.12 ? -0.24 : 0.54;
+        }
+      });
+    }
 
     // 內裝材質優化（Mo 2026-12-24：整個車內白濛濛）：包裹色票深一階、
     // 自發光降到 0.04 只作保險下限，不再洗白；玻璃與車身烤漆不動。
@@ -422,6 +463,7 @@ export class CamperCabinSystem {
 
     this.buildLivingSleepingDecor();
     this.buildCaptainSeats();
+    this.buildFoldingTable();
 
     this.drawPowerPanel();
     this.drawLightTouchPanel();
@@ -502,22 +544,22 @@ export class CamperCabinSystem {
     g.add(rug);
 
     // --- 餐桌椅：兩個靠枕＋搭在扶手上的折疊毯 ---
-    const pillowSage = this.box(0.22, 0.26, 0.09, this.stdMat(sage, 0.95), -0.72, 1.04, -0.03, 0.15, 0.12);
-    const pillowTerra = this.box(0.22, 0.26, 0.09, this.stdMat(terra, 0.95), -0.72, 1.04, 0.27, -0.12, 0.1);
+    const pillowSage = this.box(0.22, 0.26, 0.09, this.stdMat(sage, 0.95), -0.70, 1.04, -0.26, 0.15, 0.12);
+    const pillowTerra = this.box(0.22, 0.26, 0.09, this.stdMat(terra, 0.95), -0.70, 1.04, 0.56, -0.12, 0.1);
     g.add(pillowSage, pillowTerra);
     // 折疊毯：扶手上方一塊＋垂下的一片
-    g.add(this.box(0.18, 0.025, 0.32, this.stdMat(linen, 0.95), -0.62, 1.045, -0.11));
-    const drape = this.box(0.025, 0.22, 0.30, this.stdMat(linen, 0.95), -0.70, 0.93, -0.11);
+    g.add(this.box(0.18, 0.025, 0.32, this.stdMat(linen, 0.95), -0.62, 1.045, -0.34));
+    const drape = this.box(0.025, 0.22, 0.30, this.stdMat(linen, 0.95), -0.70, 0.93, -0.34);
     g.add(drape);
 
     // --- 餐桌小物件：攤開的書＋小盆栽（放在桌角，不擋兩個馬克杯）---
-    const bookL = this.box(0.15, 0.012, 0.11, this.stdMat('#f4efe2', 0.9), -0.20, 1.128, 0.06, 0.25);
-    const bookR = this.box(0.15, 0.012, 0.11, this.stdMat('#f4efe2', 0.9), -0.16, 1.128, 0.06, -0.25);
+    const bookL = this.box(0.15, 0.012, 0.11, this.stdMat('#f4efe2', 0.9), -0.18, 1.128, -0.20, 0.25); bookL.name='DinetteBookL';
+    const bookR = this.box(0.15, 0.012, 0.11, this.stdMat('#f4efe2', 0.9), -0.14, 1.128, -0.20, -0.25); bookR.name='DinetteBookR';
     bookL.rotation.z = 0.06;
     bookR.rotation.z = -0.06;
     g.add(bookL, bookR);
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.028, 0.06, 12), this.stdMat(terra, 0.8));
-    pot.position.set(-0.42, 1.15, 0.38);
+    pot.position.set(-0.16, 1.15, 0.50); pot.name='DinettePot';
     g.add(pot);
     const leafMat = this.stdMat('#5d8a52', 0.8);
     for (const [dx, dz, s] of [
@@ -527,7 +569,7 @@ export class CamperCabinSystem {
     ] as const) {
       const leaf = new THREE.Mesh(new THREE.SphereGeometry(s, 8, 6), leafMat);
       leaf.scale.y = 1.5;
-      leaf.position.set(-0.42 + dx, 1.20, 0.38 + dz);
+      leaf.position.set(-0.16 + dx, 1.20, 0.50 + dz); leaf.name='DinettePotLeaf';
       g.add(leaf);
     }
 
@@ -544,7 +586,7 @@ export class CamperCabinSystem {
 
     // --- 餐桌吊燈：木色吊線＋奶油燈罩＋暖光燈泡（光源在 update 裡跟電源面板連動）---
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.32, 8), this.stdMat(woodDark, 0.6));
-    cord.position.set(-0.28, 1.96, 0.16);
+    cord.position.set(-0.28, 1.96, 0.15);
     g.add(cord);
     this.pendantShadeMat = new THREE.MeshStandardMaterial({
       color: linen,
@@ -554,7 +596,7 @@ export class CamperCabinSystem {
       side: THREE.DoubleSide,
     });
     const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.11, 0.09, 20, 1, true), this.pendantShadeMat);
-    shade.position.set(-0.28, 1.76, 0.16);
+    shade.position.set(-0.28, 1.76, 0.15);
     g.add(shade);
     const bulbMat = new THREE.MeshStandardMaterial({
       color: '#fff6dd',
@@ -562,10 +604,10 @@ export class CamperCabinSystem {
       emissiveIntensity: 1.6,
     });
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 8), bulbMat);
-    bulb.position.set(-0.28, 1.72, 0.16);
+    bulb.position.set(-0.28, 1.72, 0.15);
     g.add(bulb);
     this.pendantLight = new THREE.PointLight(DEFAULT_CABIN_LIGHT_COLOR, 0, 2.4, 1.7);
-    this.pendantLight.position.set(-0.28, 1.68, 0.16);
+    this.pendantLight.position.set(-0.28, 1.68, 0.15);
     g.add(this.pendantLight);
 
     // --- 雙層床床頭閱讀燈：左牆小燈臂＋燈罩＋暖光（下鋪枕頭上方）---
@@ -686,10 +728,10 @@ export class CamperCabinSystem {
       this.vanRoot.add(btn);
     }
     const edge = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.035, 0.035), trim);
-    edge.position.set(-0.28, 1.085, 0.48);
+    edge.position.set(-0.28, 1.085, 0.56); edge.name='DinetteEdgeB';
     this.vanRoot.add(edge);
     const edge2 = edge.clone();
-    edge2.position.z = -0.16;
+    edge2.position.z = -0.26; edge2.name='DinetteEdgeF';
     this.vanRoot.add(edge2);
   }
 
@@ -707,7 +749,9 @@ export class CamperCabinSystem {
       ['passenger_seat', 0.46, 1.05, -0.74, 0.80, 1.35, 0.85],
       ['driver_seat', -0.46, 1.05, -0.74, 0.80, 1.35, 0.85],
       ['bunk_bed', -0.51, 1.05, 1.45, 0.90, 1.15, 1.55],
-      ['dinette_seat', -0.55, 0.95, 0.16, 0.70, 1.0, 0.95],
+      ['dinette_seat', -0.62, 0.95, 0.15, 0.55, 1.0, 1.05],
+      ['dinette_table', -0.28, 1.10, 0.15, 0.55, 0.30, 0.95],
+      ['dinette_table', -0.28, 1.07, 0.68, 0.55, 0.95, 0.22],
       ['faucet', 0.68, 1.12, 1.13, 0.42, 0.55, 0.50],
       ['exit_door', 0.95, 1.25, 0.25, 0.25, 1.6, 0.85],
     ];
@@ -729,7 +773,12 @@ export class CamperCabinSystem {
     this.vanRoot.updateMatrixWorld(true);
     const targets: { kind: CabinInteractionTarget['kind']; obj: THREE.Object3D }[] = [
       { kind: 'power_panel', obj: this.lightTouchPanelGroup },
-      ...this.cabinHitBoxes.map((b) => ({ kind: b.kind, obj: b.mesh as THREE.Object3D })),
+      // 摺疊餐桌只留目前狀態的命中盒：收起時點直立桌板攤開，
+      // 攤開時點桌面收起；另一狀態的盒子不擋長椅坐下。
+      ...this.cabinHitBoxes
+        .filter((b) => b.kind !== 'dinette_table' ||
+          (this.tableFolded ? b.mesh.position.z > 0.5 : b.mesh.position.z < 0.5))
+        .map((b) => ({ kind: b.kind, obj: b.mesh as THREE.Object3D })),
     ];
     let best: { kind: CabinInteractionTarget['kind']; dist: number } | null = null;
     for (const t of targets) {
@@ -748,6 +797,46 @@ export class CamperCabinSystem {
     this.drawPowerPanel();
   }
 
+  /** 摺疊餐桌組裝：桌面＋桌邊飾條進同一組，馬克杯／書／盆栽
+   *  是桌面小物（收桌時先拿開隱藏，不跟著翻進人身上）。 */
+  private buildFoldingTable(): void {
+    this.tableGroup.name = 'FoldingDinetteTable';
+    // 樞紐在桌面中心，翻轉繞桌面自身中心，不繞車廂原點甩出去
+    this.tableGroup.position.set(-0.28, 1.10, 0.15);
+    this.vanRoot.add(this.tableGroup);
+    this.vanRoot.updateMatrixWorld(true);
+    const topNames = new Set(['DinetteTableTop', 'DinetteEdgeF', 'DinetteEdgeB']);
+    const itemNames = new Set(['DinetteMug1', 'DinetteMug2', 'DinetteBookL', 'DinetteBookR', 'DinettePot', 'DinettePotLeaf']);
+    const tops: THREE.Object3D[] = [];
+    this.vanRoot.traverse((o) => {
+      if (topNames.has(o.name)) tops.push(o);
+      if (itemNames.has(o.name)) this.tableTopItems.push(o);
+    });
+    for (const o of tops) this.tableGroup.attach(o);
+    this.applyTableFold(1);
+  }
+
+  /** 碰餐桌開合：收起↔攤開，回傳是否已收起。 */
+  public toggleDinetteTable(): boolean {
+    this.tableFolded = !this.tableFolded;
+    return this.tableFolded;
+  }
+
+  private applyTableFold(a: number): void {
+    // a=0 攤開（桌面水平、中心 z=0.15）；a=1 翻收（桌板直立在
+    // 長椅尾端 z=0.68、面朝走道，離坐著的人肩膀還有間距）。
+    const e = a * a * (3 - 2 * a);
+    this.tableGroup.position.set(-0.28, 1.10 - e * 0.03 + Math.sin(e * Math.PI) * 0.16, 0.15 + e * 0.53);
+    this.tableGroup.rotation.x = -e * Math.PI / 2;
+    // 桌腳伸縮：收桌時縮回底座，不留在走道絆人
+    if (this.tableLegMesh) {
+      this.tableLegMesh.scale.y = 1 - e * 0.88;
+      this.tableLegMesh.position.y = 0.81 - e * 0.24;
+    }
+    const showItems = a < 0.05;
+    for (const o of this.tableTopItems) o.visible = showItems;
+  }
+
   public togglePassengerSeat(): boolean {
     this.passengerSeatFacingDinette = !this.passengerSeatFacingDinette;
     return this.passengerSeatFacingDinette;
@@ -758,7 +847,7 @@ export class CamperCabinSystem {
     this.seatedAtDinette = !this.seatedAtDinette;
     if (this.seatedAtDinette) {
       this.localX = -0.42;
-      this.localZ = 0.18;
+      this.localZ = -0.10;
       this.localYaw = -Math.PI / 2;
       this.localPitch = -0.08;
     }
@@ -1002,6 +1091,16 @@ export class CamperCabinSystem {
       this.waterStreamMesh.scale.set(pulse, 1, pulse);
     }
 
+    // 摺疊餐桌開合動畫（碰桌子攤開／翻收，平滑翻轉不瞬移穿人）
+    {
+      const target = this.tableFolded ? 1 : 0;
+      if (Math.abs(this.tableFoldAlpha - target) > 0.001) {
+        this.tableFoldAlpha = THREE.MathUtils.clamp(
+          this.tableFoldAlpha + Math.sign(target - this.tableFoldAlpha) * dt * 1.6, 0, 1);
+        this.applyTableFold(this.tableFoldAlpha);
+      }
+    }
+
     // 副駕旋轉座椅平滑轉向餐桌／轉回前方
     {
       const targetYaw = this.passengerSeatFacingDinette ? 2.45 : 0;
@@ -1061,14 +1160,18 @@ export class CamperCabinSystem {
     // 在上方分支；坐餐桌／站立走動在這裡處理，鏡頭夾在車廂內不穿牆。
     if (third && !this.lyingOnBunk) {
       const px = this.seatedAtDinette ? -0.42 : this.localX;
-      const pz = this.seatedAtDinette ? 0.18 : this.localZ;
+      const pz = this.seatedAtDinette ? -0.10 : this.localZ;
       const back = 1.55;
-      const camX = THREE.MathUtils.clamp(px + Math.sin(this.localYaw) * back, -0.72, 0.72);
-      const camZ = THREE.MathUtils.clamp(pz + Math.cos(this.localYaw) * back, -1.18, 2.18);
+      // 坐餐桌第三人稱：鏡頭固定在走道側斜看兩人＋餐桌，不能
+      // 用 localYaw 推到長椅背後牆裡貼著人背（Mo 截圖角度）。
+      const camX = this.seatedAtDinette ? 0.62
+        : THREE.MathUtils.clamp(px + Math.sin(this.localYaw) * back, -0.72, 0.72);
+      const camZ = this.seatedAtDinette ? 1.18
+        : THREE.MathUtils.clamp(pz + Math.cos(this.localYaw) * back, -1.18, 2.18);
       this.vanRoot.updateMatrixWorld(true);
-      this.tmpWorldPos.set(camX, 1.98, camZ).applyMatrix4(this.vanRoot.matrixWorld);
+      this.tmpWorldPos.set(camX, this.seatedAtDinette ? 1.86 : 1.98, camZ).applyMatrix4(this.vanRoot.matrixWorld);
       camera.position.copy(this.tmpWorldPos);
-      this.tmpTargetPos.set(px, this.seatedAtDinette ? 1.05 : 1.25, pz)
+      this.tmpTargetPos.set(px, this.seatedAtDinette ? 1.0 : 1.25, this.seatedAtDinette ? 0.16 : pz)
         .applyMatrix4(this.vanRoot.matrixWorld);
       camera.lookAt(this.tmpTargetPos);
       // 第三人稱仍可走動（坐著推搖桿起身的規則在下方第一人稱分支，
@@ -1094,7 +1197,7 @@ export class CamperCabinSystem {
         this.seatedAtDinette = false;
       } else {
         this.localX = -0.42;
-        this.localZ = 0.18;
+        this.localZ = -0.10;
         this.vanRoot.updateMatrixWorld(true);
         this.tmpWorldPos.set(this.localX, 1.28, this.localZ).applyMatrix4(this.vanRoot.matrixWorld);
         camera.position.copy(this.tmpWorldPos);
@@ -1281,8 +1384,22 @@ export class CamperCabinSystem {
       });
     }
 
-    // 8. Dinette Seat (X = -0.45, Z = 0.16)：餐桌旁的長椅，看過去就能坐下
-    const sDinette = scoreSpot(-0.45, 0.16, 1.5);
+    // 8a. 摺疊餐桌：收起時桌板直立在長椅尾端（z=0.68），碰它
+    // 攤開；攤開時桌面在長椅前（z=0.15），碰它翻收。白點與
+    // 手指直接點共用同一動作。
+    const sTable = scoreSpot(-0.28, this.tableFolded ? 0.68 : 0.15, 1.6, 0.55);
+    if (sTable > 0) {
+      candidates.push({
+        score: sTable + 0.22,
+        target: {
+          kind: 'dinette_table',
+          label: this.tableFolded ? '按 E 攤開摺疊餐桌' : '按 E 翻收摺疊餐桌（收起不擋人）',
+        },
+      });
+    }
+
+    // 8. Dinette Seat：加長長椅（z -0.32~0.62），看過去就能坐下
+    const sDinette = scoreSpot(-0.55, 0.15, 1.5);
     if (sDinette > 0) {
       candidates.push({
         score: sDinette + 0.08,
