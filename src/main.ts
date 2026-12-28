@@ -1009,7 +1009,7 @@ async function bootstrap(): Promise<void> {
   // 流程：點門 → 門鉸鏈向外開（動畫）→ 坐下／下車 → 門自動關上。
   // pendingFrontDoor 記住進行中的進出，stepSimulation 每幀檢查門開到位沒；
   // 進行中重複點按不理，進車廂／坐駕駛座等其他流程會取消它並把門關好。
-  let pendingFrontDoor: { side: FrontDoorSide; stage: 'enter' | 'exit' } | null = null;
+  let pendingFrontDoor: { side: FrontDoorSide; stage: 'enter' | 'exit'; since: number } | null = null;
 
   const cancelPendingFrontDoor = () => {
     pendingFrontDoor = null;
@@ -1018,6 +1018,11 @@ async function bootstrap(): Promise<void> {
   };
 
   const spawnOutsideFrontDoor = (side: FrontDoorSide) => {
+    // 離開露營車就熄火（2026-12-25 Mo 實測抓到）：上車自動發動，
+    // 下車若不熄火，引擎在車外一直運轉，走到車尾取單車被
+    // 「熄火停妥才能取下」擋死、車外又沒有鑰匙可關，單車永遠拿不下來。
+    van.speed = 0;
+    setEngineOn(false);
     const pos = van.getFrontDoorExitPosition(side);
     // 面對露營車（看得到剛下來的門）：駕駛側在左、副駕側在右，朝向相反。
     safeSpawn(pos, van.yaw + (side === 'driver' ? -Math.PI * 0.5 : Math.PI * 0.5));
@@ -1031,25 +1036,16 @@ async function bootstrap(): Promise<void> {
 
   const exitVan = () => {
     if (state.mode !== 'driving' || pendingFrontDoor) return;
-    if (journey.stage === 'highway' || journey.stage === 'returning') {
-      const store = journey.storeParkingAt(van.x, van.z);
-      const onCoastal = van.x < 112 && van.z > -58 && van.z < 30;
-      // 家前停車場／車庫前車道可下車（2026-12-17 五格停車場）
-      const atHome = van.x > 176 && van.x < 216 && van.z > -34 && van.z < -4;
-      if (!store && !onCoastal && !atHome && !PAID_PARKING_LOTS.some((lot) => inPaidLot(lot, van.x, van.z, van.y))) {
-        hud.showToast('公路／聯絡小路上不能下車 — 開進全家／7-Eleven／機器人咖啡停車區、家前停車場，或沿小路匯入海岸路到營地再下車 🏪', 2600);
-        return;
-      }
-      if (Math.abs(van.speed) > 1.2) {
-        hud.showToast(store ? `先在${store.name}停車區停好車再下車` : '先停好車再下車', 2200);
-        return;
-      }
-    }
+    // 駕駛隨時下車（2026-12-26 Mo）：停妥熄火就能下車，不設地點
+    // 限制——舊版公路段只准商店／海岸／家前／智慧場下車，停車場
+    // 裡甚至沒有下車鍵，駕駛座怎麼按都出不來。按了就停穩熄火開門；
+    // 自動駕駛中按先取消自動駕駛，人下車車不會自己跑掉。
+    if (autopilot.status !== 'off') cancelAutopilot();
     van.speed = 0;
     if (journey.stage === 'garage') journey.setChecklistVisible(true);
     // 開駕駛座側前門下車：門先打開，人再站到門外，門自動關上。
     van.setFrontDoorOpen('driver', true);
-    pendingFrontDoor = { side: 'driver', stage: 'exit' };
+    pendingFrontDoor = { side: 'driver', stage: 'exit', since: performance.now() };
     audio.playDoor();
   };
 
@@ -1140,7 +1136,7 @@ async function bootstrap(): Promise<void> {
     if (state.mode !== 'passenger' || pendingFrontDoor) return;
     if (journey.stage === 'garage') journey.setChecklistVisible(true);
     van.setFrontDoorOpen('passenger', true);
-    pendingFrontDoor = { side: 'passenger', stage: 'exit' };
+    pendingFrontDoor = { side: 'passenger', stage: 'exit', since: performance.now() };
     audio.playDoor();
   };
 
@@ -1153,16 +1149,20 @@ async function bootstrap(): Promise<void> {
       if (t.count) hud.showToast(`🧺 ${st.shortName}購物籃還有 ${t.count} 樣 NT$${t.total} 未結帳 — 回櫃檯結帳才會進庫存`, 4200);
     }
     cancelPendingSlidingDoor();
+    journey.hideGearSelectionPanel();
     van.setFrontDoorOpen(side, true);
-    pendingFrontDoor = { side, stage: 'enter' };
+    pendingFrontDoor = { side, stage: 'enter', since: performance.now() };
     audio.playDoor();
   };
 
   /** 每幀檢查前門進出流程：門開到位就坐下／下車，然後把門關上。 */
   const processPendingFrontDoor = () => {
     if (!pendingFrontDoor) return;
-    const { side, stage } = pendingFrontDoor;
-    if (van.frontDoorOpenAlpha(side) < 0.92) return;
+    const { side, stage, since } = pendingFrontDoor;
+    // 保底（2026-12-25 全面檢修）：iPad 忙碌時門動畫可能遲遲不到位，
+    // pending 卡住會擋掉之後所有車門（點什麼都打不開）。超過 1.8 秒
+    // 直接完成進出，不讓一次卡住變成整台車不能用。
+    if (van.frontDoorOpenAlpha(side) < 0.92 && performance.now() - since < 1800) return;
     pendingFrontDoor = null;
     if (stage === 'enter') {
       if (side === 'driver') enterVan();
@@ -1202,6 +1202,10 @@ async function bootstrap(): Promise<void> {
 
   const exitCabinNow = () => {
     if (state.mode !== 'cabin') return;
+    // 走出車廂離開露營車同樣熄火（同 spawnOutsideFrontDoor），
+    // 車外取單車才不會被引擎運轉擋住。
+    van.speed = 0;
+    setEngineOn(false);
     closeLightPanel();
     cabin.standUp();
     const doorPos = van.getDoorExitPosition();
@@ -1222,7 +1226,7 @@ async function bootstrap(): Promise<void> {
   // 門開到位才進／出車廂，進出後門自動關上。車內互通（副駕進車廂、
   // 車廂坐駕駛座）不經過滑門，直接切換。
   let slidingDoorOpen = false;
-  let pendingSlidingDoor: 'enter' | 'exit' | null = null;
+  let pendingSlidingDoor: { stage: 'enter' | 'exit'; since: number } | null = null;
 
   const cancelPendingSlidingDoor = () => {
     pendingSlidingDoor = null;
@@ -1234,7 +1238,7 @@ async function bootstrap(): Promise<void> {
     if (state.mode === 'walking' || state.mode === 'biking') {
       cancelPendingFrontDoor();
       slidingDoorOpen = true;
-      pendingSlidingDoor = 'enter';
+      pendingSlidingDoor = { stage: 'enter', since: performance.now() };
       audio.playDoor();
       return;
     }
@@ -1244,7 +1248,7 @@ async function bootstrap(): Promise<void> {
   const exitCabin = () => {
     if (state.mode !== 'cabin' || pendingSlidingDoor) return;
     slidingDoorOpen = true;
-    pendingSlidingDoor = 'exit';
+    pendingSlidingDoor = { stage: 'exit', since: performance.now() };
     audio.playDoor();
   };
 
@@ -1277,8 +1281,8 @@ async function bootstrap(): Promise<void> {
   /** 每幀檢查滑門進出流程：門開到位就進／出車廂，然後把門關上。 */
   const processPendingSlidingDoor = () => {
     if (!pendingSlidingDoor) return;
-    if (cabin.slidingDoorAlpha < 0.92) return;
-    const stage = pendingSlidingDoor;
+    if (cabin.slidingDoorAlpha < 0.92 && performance.now() - pendingSlidingDoor.since < 1800) return;
+    const stage = pendingSlidingDoor.stage;
     pendingSlidingDoor = null;
     if (stage === 'enter') enterCabinNow();
     else exitCabinNow();
@@ -2902,8 +2906,15 @@ async function bootstrap(): Promise<void> {
     // 自動駕駛離場路線含繳費停靠點時，場內接近閘門全程鎖桿，繳費後才抬。
     const autopilotPayExit = inside &&
       (autopilot.route?.stops.some((st) => st.id === 'home-gate-pay') ?? false);
-    const hold = inside && homeParkFeeDue() && gateDist < 9.5 &&
-      (headingEast || autopilotPayExit);
+    // 步行／騎單車在場內接近閘門同樣鎖桿（2026-12-26 Mo 穿桿截圖）：
+    // 未繳費桿不抬、欄杆碰撞擋人車；繳費後感應才抬桿放行。
+    const playerPos = state.mode === 'biking' ? { x: bike.x, z: bike.z }
+      : state.mode === 'walking' || state.mode === 'sitting' ? { x: camping.x, z: camping.z } : null;
+    const playerHold = !!playerPos && homeParkFeeDue() &&
+      inHomeParking(playerPos.x, playerPos.z) &&
+      Math.hypot(playerPos.x - 202.4, playerPos.z + 19.4) < 9.5;
+    const hold = (inside && homeParkFeeDue() && gateDist < 9.5 &&
+      (headingEast || autopilotPayExit)) || playerHold;
     journey.homeGateHold = hold;
     if (hold && elapsed - homeParkFeeNoticeAt > 8) {
       homeParkFeeNoticeAt = elapsed;
@@ -3417,8 +3428,15 @@ async function bootstrap(): Promise<void> {
       const headingOut = fwdX * exitDir.x + fwdZ * exitDir.z > 0.3;
       const gateDist = Math.hypot(van.x - lot.gate.x, van.z - lot.gate.z);
       const autopilotPayExit = autopilot.route?.stops.some((st) => st.id === 'paid-gate-pay') ?? false;
-      const hold = paidFeeDue(lot) && gateDist < 9.5 && (headingOut || autopilotPayExit) &&
-        (inside || inPaidLot(lot, prevVanX, prevVanZ, van.y));
+      // 步行／騎單車在場內接近閘門同樣鎖桿（2026-12-26 Mo 穿桿）：
+      // 未繳費桿不抬、欄杆碰撞擋人車；繳費後感應才抬桿放行。
+      const playerPos = state.mode === 'biking' ? { x: bike.x, z: bike.z }
+        : state.mode === 'walking' || state.mode === 'sitting' ? { x: camping.x, z: camping.z } : null;
+      const playerHold = !!playerPos && paidFeeDue(lot) &&
+        inPaidLot(lot, playerPos.x, playerPos.z, van.y) &&
+        Math.hypot(playerPos.x - lot.gate.x, playerPos.z - lot.gate.z) < 9.5;
+      const hold = (paidFeeDue(lot) && gateDist < 9.5 && (headingOut || autopilotPayExit) &&
+        (inside || inPaidLot(lot, prevVanX, prevVanZ, van.y))) || playerHold;
       paidParking.setGateHold(lot.id, hold);
       if (hold && ses && elapsed - ses.noticeAt > 8) {
         ses.noticeAt = elapsed;
@@ -3459,7 +3477,11 @@ async function bootstrap(): Promise<void> {
         }
       }
     }
-    paidParking.update(dt, van.x, van.z);
+    // 閘門感應含步行／騎單車玩家（繳費後騎車出場桿也要抬起）
+    const gatePlayerPos = state.mode === 'biking' ? { x: bike.x, z: bike.z }
+      : state.mode === 'walking' || state.mode === 'sitting' ? { x: camping.x, z: camping.z }
+      : { x: van.x, z: van.z };
+    paidParking.update(dt, van.x, van.z, gatePlayerPos.x, gatePlayerPos.z);
     prevVanX = van.x;
     prevVanZ = van.z;
   };
@@ -4599,9 +4621,20 @@ async function bootstrap(): Promise<void> {
   };
 
   const detachAndMountBike = (): boolean => {
+    // 隨時停車騎單車的前提（2026-12-25 Mo）：露營車停穩並熄火才取下。
+    // 車還在動時只提示不取車；車已停穩、人已在車外但引擎還開著時
+    // （例如自動駕駛停靠下車），先替他熄火再取下——車外沒有鑰匙可關，
+    // 只提示會變成永遠拿不下來（Mo 實測正是卡在這裡）。
+    if (bike.state === 'racked' && Math.abs(van.speed) > 0.1) {
+      hud.showToast('🔑 請先把露營車停穩並熄火，再取下單車騎乘', 2600);
+      return false;
+    }
+    if (bike.state === 'racked' && engineOn) {
+      setEngineOn(false);
+    }
     if (bike.state === 'racked') {
       const dropPos = van.getBikeDropPosition();
-      bike.detachToGround(dropPos, van.yaw - Math.PI * 0.55);
+      bike.detachToGround(dropPos, van.yaw + Math.PI / 2); // 面朝車身左側空地騎出，不撞店牆/車身
       audio.playBikeRackSound();
     }
     if (bike.state === 'parked' || bike.state === 'walking') {
@@ -4666,7 +4699,7 @@ async function bootstrap(): Promise<void> {
     bike.parkFromWalking();
     state.bikeState = bike.state;
     audio.playPlaceGear();
-    hud.showToast(pickText('已把單車停在路邊，人物在車旁等著', '已把單車停在路邊，人物在車旁等著'));
+    hud.showToast('已把單車停在路邊');
     return true;
   };
 
@@ -4764,6 +4797,10 @@ async function bootstrap(): Promise<void> {
         sat ? '坐到餐桌旁 — 餐桌吊燈暖暖的，慢慢欣賞車內與窗外風景' : '從餐桌旁起身',
         2000
       );
+    } else if (kind === 'dinette_table') {
+      const folded = cabin.toggleDinetteTable();
+      audio.playSwitchClick();
+      hud.showToast(folded ? '餐桌翻收起來 — 走道寬敞不擋人，碰桌板可再攤開' : '餐桌攤開 — 可以坐到長椅旁用餐', 2200);
     } else if (kind === 'passenger_seat') {
       const facing = cabin.togglePassengerSeat();
       audio.playSwitchClick();
@@ -4795,10 +4832,8 @@ async function bootstrap(): Promise<void> {
       }
       // 白點指到駕駛座儀表／CarPlay／方向燈按鈕列：先操作儀表，而不是下車。
       if (operateDashboardAim()) return;
-      if (Math.abs(van.speed) > 4.5) {
-        hud.showToast(pickText('請先減速或按空白鍵煞車再下車', '請先減速（放開搖桿）再下車'));
-        return;
-      }
+      // 隨時下車（2026-12-26 Mo）：不設速度／地點奇怪限制，
+      // exitVan 會停穩熄火再開門。
       exitVan();
       return;
     }
@@ -6340,6 +6375,59 @@ async function bootstrap(): Promise<void> {
   // 才動一點點就被誤判成點按，東西就掉下去了。現在觸控點按只用來瞄準
   // （拖動轉視角），放下一定要點底部編輯列的大按鈕「✓ 擺放／確認位置」；
   // 滑鼠點擊（電腦版）和鍵盤 F/E 維持原本一點就放下，操作習慣不變。
+  // 手指直接點車門／單車本體就開門／騎車（2026-12-25 Mo 全面檢修：
+  // 點什麼都打不開、登山車不能騎、車門打不開）。以前直接點按只看
+  // 中央白點瞄準，手指點在門上、白點在別處就沒反應；營地段甚至
+  // 完全沒有點門的路徑。現在點按射線先判三扇門與單車（人在該側、
+  // 距離合理才算），命中就直接執行，不必先把白點移準。
+  const tryTapVanDoorOrBike = (clientX: number, clientY: number, useCenter: boolean): boolean => {
+    if (state.mode !== 'walking') return false;
+    const rect = canvas.getBoundingClientRect();
+    const ndcX = useCenter ? 0 : ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = useCenter ? 0 : -((clientY - rect.top) / rect.height) * 2 + 1;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    const sideX = van.localSideX(camping.x, camping.z);
+    type TapCand = { kind: 'driver' | 'passenger' | 'cabin' | 'bike'; pos: THREE.Vector3; radius: number };
+    const cands: TapCand[] = [];
+    if (sideX < 0.6 && sideX > -3.4 && van.distanceToFrontDoor('driver', camping.x, camping.z) < 4.2) {
+      cands.push({ kind: 'driver', pos: van.getFrontDoorAimPosition('driver'), radius: 1.05 });
+    }
+    if (sideX > 0.6 && sideX < 3.4) {
+      if (van.distanceToFrontDoor('passenger', camping.x, camping.z) < 4.2) {
+        cands.push({ kind: 'passenger', pos: van.getFrontDoorAimPosition('passenger'), radius: 1.05 });
+      }
+      if (van.distanceToDoor(camping.x, camping.z) < 3.6) {
+        const d = van.getDoorAimPosition();
+        cands.push({ kind: 'cabin', pos: new THREE.Vector3(d.x, d.y, d.z), radius: 1.15 });
+      }
+    }
+    if (bike.present && bike.state === 'racked' && van.distanceToRearRack(camping.x, camping.z) < 4.6) {
+      const rear = van.getRearRackPosition();
+      cands.push({ kind: 'bike', pos: new THREE.Vector3(rear.x, rear.y + 1.1, rear.z), radius: 1.25 });
+    } else if (bike.present && (bike.state === 'parked' || bike.state === 'walking') && bike.distanceTo(camping.x, camping.z) < 3.6) {
+      cands.push({ kind: 'bike', pos: new THREE.Vector3(bike.x, bike.y + 0.9, bike.z), radius: 1.15 });
+    }
+    let best: TapCand | null = null;
+    let bestScore = Infinity;
+    for (const c of cands) {
+      const to = c.pos.clone().sub(ray.ray.origin);
+      const t = to.dot(ray.ray.direction);
+      if (t < 0.25 || t > 9) continue;
+      const perp = ray.ray.distanceToPoint(c.pos);
+      if (perp > c.radius + t * 0.12) continue;
+      const score = perp / c.radius;
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    if (!best) return false;
+    audio.unlock();
+    if (best.kind === 'driver') enterFrontDoor('driver');
+    else if (best.kind === 'passenger') enterFrontDoor('passenger');
+    else if (best.kind === 'cabin') enterCabin();
+    else detachAndMountBike();
+    return true;
+  };
+
   const handleCanvasTapOrClick = (clientX: number, clientY: number, useCenter: boolean, allowPlaceTap = true) => {
     if (state.mode === 'driving' || state.mode === 'passenger') {
       // 副駕點 CarPlay 螢幕也要能開（2026-12-17 Mo：副駕無法開啟）；
@@ -6367,6 +6455,7 @@ async function bootstrap(): Promise<void> {
         journeyInteract('stand');
       }
     } else if (state.mode === 'walking' && journey.isActive()) {
+      if (tryTapVanDoorOrBike(clientX, clientY, useCenter)) return;
       const rect = canvas.getBoundingClientRect();
       const ndcX = useCenter ? 0 : ((clientX - rect.left) / rect.width) * 2 - 1;
       const ndcY = useCenter ? 0 : -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -6375,10 +6464,13 @@ async function bootstrap(): Promise<void> {
     } else if ((state.mode === 'walking' || state.mode === 'sitting') && state.selectedGear === 'guitar') {
       strumGuitar();
     } else if (state.mode === 'walking' && camping.isMovingItem) {
+      if (tryTapVanDoorOrBike(clientX, clientY, useCenter)) return;
       if (allowPlaceTap) confirmMoveSelectedItem();
     } else if (state.mode === 'walking' && state.selectedGear !== 'none') {
+      if (tryTapVanDoorOrBike(clientX, clientY, useCenter)) return;
       if (allowPlaceTap) placeCurrentGear();
     } else if (state.mode === 'walking') {
+      if (tryTapVanDoorOrBike(clientX, clientY, useCenter)) return;
       trySelectCampItemAtPointer(clientX, clientY, useCenter);
     }
   };
@@ -6393,7 +6485,7 @@ async function bootstrap(): Promise<void> {
     // 選單／輸入框內不拖視角（要捲動／操作）；按鈕上開始滑也要能轉
     // （Mo 下滑起點常落在上方按鈕列），拖超過門檻後抑制該次 click。
     if (targetEl && targetEl !== canvas &&
-      targetEl.closest('input, select, textarea, [role="dialog"]')) return;
+      targetEl.closest?.('input, select, textarea, [role="dialog"]')) return;
     audio.unlock();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
@@ -6430,7 +6522,7 @@ async function bootstrap(): Promise<void> {
       pointerMovedDist = 0;
       // 按鈕上起手不把 capture 搶到 canvas，否則 click 被吃掉、圖示點了沒反應；
       // 拖曳轉視角靠 window pointermove，拖過門檻仍抑制 click。
-      if (!targetEl?.closest('button')) {
+      if (!targetEl?.closest?.('button')) {
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
@@ -6505,7 +6597,7 @@ async function bootstrap(): Promise<void> {
     if (
       !lightPanel.isOpen() &&
       !hud.isHelpModalOpen() &&
-      !(e.target as HTMLElement | null)?.closest('button, [role="dialog"], input, select, textarea') &&
+      !(e.target as HTMLElement | null)?.closest?.('button, [role="dialog"], input, select, textarea, #prompt-banner, #hud-context-cluster, .hud-edge-controls, .hud-pop-panel, #bottom-bar, #journey-checklist, .touch-layer') &&
       pointerMovedDist < maxDrag &&
       Math.min(e.timeStamp - pointerDownTime, performance.now() - pointerDownHandlerTime) < maxMs
     ) {
@@ -6889,7 +6981,7 @@ async function bootstrap(): Promise<void> {
           hero.placeLying(pos.x, pos.y, pos.z, van.yaw);
           hero.update(dt, 'lie');
         } else hero.hide();
-        const cpos = vanLocalToWorld(-0.42, 0.7, -0.05); // 躺床視角：夥伴坐餐桌前端，不擋床邊畫面
+        const cpos = vanLocalToWorld(-0.42, 0.92, -0.10); // 躺床視角：夥伴坐加長長椅前端，不擋床邊畫面
         companion.placeAt(cpos.x, cpos.y, cpos.z, van.yaw - Math.PI / 2);
         companion.update(dt, 'sit');
         companionInit = false;
@@ -6899,7 +6991,7 @@ async function bootstrap(): Promise<void> {
       // 站立／走動站姿、坐餐桌坐姿；第一人稱隱藏不擋畫面。
       if (third) {
         if (cabin.seatedAtDinette) {
-          const pos = vanLocalToWorld(-0.42, 0.7, 0.18);
+          const pos = vanLocalToWorld(-0.42, 0.92, -0.10);
           hero.placeAt(pos.x, pos.y, pos.z, van.yaw - Math.PI / 2);
           hero.update(dt, 'sit');
         } else {
@@ -6910,12 +7002,13 @@ async function bootstrap(): Promise<void> {
       } else hero.hide();
       // 操作電視／電源面板時夥伴坐餐桌旁，不站在螢幕正前方擋畫面（Mo 2026-12-24）。
       if (cabin.seatedAtDinette || lightPanel.isOpen() || cabinTv.isOpen() || carplayUI.isEntertainmentOpen()) {
-        // 餐桌坐姿：夥伴坐主角旁邊同一張長椅，一起面朝餐桌（+X）
-        const pos = vanLocalToWorld(-0.42, 0.7, 0.64);
+        // 餐桌坐姿：夥伴坐主角旁邊同一張加長長椅（z=0.34 在椅面
+        // 內、離床尾梯子 z=1.86 很遠），一起面朝餐桌（+X）
+        const pos = vanLocalToWorld(-0.42, 0.92, 0.34);
         companion.placeAt(pos.x, pos.y, pos.z, van.yaw - Math.PI / 2);
         companion.update(dt, 'sit');
       } else {
-        const pos = vanLocalToWorld(0.12, 0.32, 1.38);
+        const pos = vanLocalToWorld(0.16, 0.32, 1.02); // 站走道中段，不擋床尾梯子與電視
         companion.placeAt(pos.x, pos.y, pos.z, van.yaw + Math.PI);
         companion.update(dt, 'stand');
       }
@@ -7029,17 +7122,25 @@ async function bootstrap(): Promise<void> {
       companionInit = false;
     } else {
       const personR = PERSON_RADIUS;
+      // 單車在地面（牽行／停放）也是夥伴的障礙：舊版夥伴右後跟隨位
+      // 正好壓在牽行單車上，跨在輪胎上與騎士複本重疊變三個人
+      // （2026-12-26 Mo 第一幕車庫截圖）。
+      const bikeOnGround = bike.present && (bike.state === 'walking' || bike.state === 'parked');
       const compObs = [...allObstacles, vanObstacle(van.x, van.z, van.yaw),
-        { x: camping.x, z: camping.z, radius: 0.36, label: '主角' }];
+        { x: camping.x, z: camping.z, radius: 0.36, label: '主角' },
+        ...(bikeOnGround ? [{ x: bike.x, z: bike.z, radius: 0.62, label: '單車' }] : [])];
       const rx = Math.cos(camping.yaw);
       const rz = -Math.sin(camping.yaw);
       const fx = -Math.sin(camping.yaw);
       const fz = -Math.cos(camping.yaw);
       // 候選站位：右後（預設）→ 左後 → 右 → 左 → 正後，選第一個
-      // 本身無障礙、且從夥伴目前位置走過去不被擋的
-      const candidates: [number, number][] = [
-        [0.95, -0.25], [-0.95, -0.25], [1.05, 0.15], [-1.05, 0.15], [0, -1.1],
-      ].map(([r, f]) => [camping.x + rx * r + fx * f, camping.z + rz * r + fz * f] as [number, number]);
+      // 本身無障礙、且從夥伴目前位置走過去不被擋的。
+      // 牽車時單車在主角右側，夥伴改優先走左側，兩人一車不重疊。
+      const sideOrder: [number, number][] = bike.state === 'walking'
+        ? [[-0.95, -0.25], [-1.05, 0.15], [0, -1.25], [0.95, -0.25], [1.05, 0.15]]
+        : [[0.95, -0.25], [-0.95, -0.25], [1.05, 0.15], [-1.05, 0.15], [0, -1.1]];
+      const candidates: [number, number][] = sideOrder
+        .map(([r, f]) => [camping.x + rx * r + fx * f, camping.z + rz * r + fz * f] as [number, number]);
       let tx = candidates[0][0];
       let tz = candidates[0][1];
       for (const [cx2, cz2] of candidates) {
@@ -7760,7 +7861,10 @@ async function bootstrap(): Promise<void> {
       camping.hoveredItem = null;
     }
     journey.setFocus(state.player.x, state.player.z);
-    journey.setDoorSensor(camping.x, camping.z, state.mode === 'walking');
+    journey.setDoorSensor(
+      state.mode === 'biking' ? bike.x : camping.x,
+      state.mode === 'biking' ? bike.z : camping.z,
+      state.mode === 'walking' || state.mode === 'biking');
     // 抵達營地判定不限步行（Mo 2026-12-24：進車廂再到露營地，
     // 設備選單橫條不見）：在車廂／駕駛／副駕／步行只要車已在
     // 海岸營地區或山頂營地區，就切 arrived，底部設備列才會恢復。
@@ -7936,7 +8040,7 @@ async function bootstrap(): Promise<void> {
           'dest:beach': '🏖 去海邊金黃沙灘',
           'dest:mountain': '⛰ 去山上山頂營地',
           load: '🧳 放上車',
-          'door:driver': journey.allLoaded() ? '🚐 上車出發' : '🚪 開門坐上駕駛座',
+          'door:driver': journey.allLoaded() ? '🚪 開門坐上駕駛座・出發' : '🚪 開門坐上駕駛座',
           'door:passenger': '🚪 開門坐上副駕',
           'door:cabin': '🚪 打開側滑門進車廂',
         };
@@ -7974,6 +8078,60 @@ async function bootstrap(): Promise<void> {
             ? '全部裝好了 — 白點指到駕駛門上車出發'
             : `照勾選清單找器材（${journey.loaded.size}/${journey.selected.size}）— 白點指到器材就出現取用指令，點了直接放上車`;
       }
+      // 隨時停車騎單車（2026-12-25 Mo：便利商店門口、任何停車地點都要能取下騎，
+      // 不是只有營地）：highway/returning 步行分支原本只出旅程指令（購物/車門），
+      // 單車情境鍵只在抵達營地後的分支產生，商店門口走到車尾完全沒有取下按鈕。
+      // 現在只要本趟有帶單車，靠近車尾架/停放單車就給同一組指令（取下騎乘、
+      // 騎乘、牽車、放下、掛回），與營地分支共用同一批動作函式。
+      if ((journey.stage === 'garage' || journey.stage === 'highway' || journey.stage === 'returning') && journey.loaded.has('bike')) {
+        const distToRearRack = van.distanceToRearRack(camping.x, camping.z);
+        const distToBike = bike.distanceTo(camping.x, camping.z);
+        if (bike.state === 'racked' && distToRearRack < 4.2) {
+          if (!aim?.id.startsWith('door:')) promptText = Math.abs(van.speed) > 0.1
+            ? '🔑 露營車停穩熄火後，才能取下單車騎乘'
+            : engineOn
+              ? '🔑 露營車已停妥 — 點「取下並騎單車」會先熄火再取下'
+            : touchOn
+              ? '點擊「取下並騎單車」— 隨時停車都能騎，騎回車尾再掛回車架'
+              : '按 E / F 取下登山自行車並騎乘 — 隨時停車都能騎';
+          if (!aim?.id.startsWith('door:')) promptAction = () => { detachAndMountBike(); };
+          touchActions.unshift({
+            id: 'detach_bike',
+            label: '🚲 取下並騎單車',
+            variant: 'primary',
+            onPress: () => { detachAndMountBike(); },
+          });
+        } else if ((bike.state === 'parked' || bike.state === 'walking') && distToBike < 3.2) {
+          promptText = bike.state === 'walking'
+            ? (touchOn ? '點擊「上車騎乘」或「放下單車」' : '按 E 上車騎乘')
+            : (touchOn ? '點擊「騎乘單車」或「牽著車走」' : '按 E 騎乘登山自行車');
+          promptAction = () => { detachAndMountBike(); };
+          touchActions.unshift(
+            {
+              id: 'mount_bike',
+              label: bike.state === 'walking' ? '🚴 上車騎乘' : '🚴 騎乘單車',
+              variant: 'primary',
+              onPress: () => { detachAndMountBike(); },
+            },
+            bike.state === 'walking'
+              ? { id: 'park_bike', label: '🅿️ 放下單車', variant: 'secondary' as const, onPress: () => { parkWalkingBike(); } }
+              : { id: 'walk_bike', label: '🚶 牽著車走', variant: 'secondary' as const, onPress: () => { startWalkingBike(); } }
+          );
+        }
+        if (
+          (bike.state === 'parked' || bike.state === 'walking') &&
+          distToRearRack < 4.2 &&
+          (van.distanceToRearRack(bike.x, bike.z) < 6.8 || distToBike < 6.5) &&
+          !touchActions.some((a) => a.id === 'attach_bike')
+        ) {
+          touchActions.push({
+            id: 'attach_bike',
+            label: '🚲 掛回車尾架',
+            variant: 'accent',
+            onPress: () => { rackBike(); },
+          });
+        }
+      }
     } else if ((journey.stage === 'highway' || journey.stage === 'returning') && state.mode === 'driving') {
       const dashAim = state.cameraView === 'first' ? van.getDashboardAim(camera) : null;
       const parkedStore = journey.storeParkingAt(van.x, van.z);
@@ -7993,15 +8151,16 @@ async function bootstrap(): Promise<void> {
               : getConnectorProgress(van.x, van.z).dist < 8
                 ? `🛣 營地聯絡小路 — 距${destinationDef(journey.destination).shortName} ${journey.distanceKm(van.x, van.z).toFixed(1)} km，靠右慢行，匯入海岸路就到營地`
                 : `🌊 海岸公路狂奔中 — 距${destinationDef(journey.destination).shortName} ${journey.distanceKm(van.x, van.z).toFixed(1)} km，CarPlay 音樂開起來`;
-      if (parkedStore && Math.abs(van.speed) < 1.2) {
-        touchActions.push({
-          id: 'exit_van',
-          label: '🏪 下車買東西',
-          variant: 'primary',
-          onPress: () => { exitVan(); },
-        });
-        if (!dashAim) promptAction = () => { exitVan(); };
-      }
+      // 停車下車永遠顯示（2026-12-26 Mo）：停車場、路邊、營地都一樣，
+      // 駕駛停妥隨時下車；舊版只在商店停車區給這顆鍵，停車場裡
+      // 駕駛座怎麼按都出不來。
+      touchActions.push({
+        id: 'exit_van',
+        label: parkedStore ? '🏪 下車買東西' : '🚪 停車下車',
+        variant: 'primary',
+        onPress: () => { exitVan(); },
+      });
+      if (!dashAim) promptAction = () => { exitVan(); };
       if (dashAim) {
         promptAction = () => {
           operateDashboardAim();
@@ -8022,7 +8181,7 @@ async function bootstrap(): Promise<void> {
           variant: 'secondary',
           onPress: () => { toggleEngine(); },
         });
-        if (!dashAim && !parkedStore) promptAction = () => { toggleEngine(); };
+        // 提示橫條點按＝停車下車（與上方情境鍵一致），不被鑰匙鍵搶走。
         promptText += engineOn ? '・🔑 引擎運轉中' : '・🔑 已熄火，點鑰匙發動';
       }
       touchActions.push({
@@ -8694,13 +8853,59 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      // 靠近前門（白點沒指到門時）：顯示開門提示與按鈕，不用精確瞄準也進得去。
-      if (!target && state.mode === 'walking') {
+      // 取下/騎乘也不能只靠白點瞄準（2026-12-25 Mo 隨時停車騎單車）：
+      // 營地分支原本白點沒指準車架就沒有取下鍵，看起來像壞掉。
+      // 靠近車尾架（單車在架上）或靠近停放單車就給同一組指令。
+      if (bike.state === 'racked' && distToRearRack < 4.2 && !touchActions.some((a) => a.id === 'detach_bike')) {
+        touchActions.unshift({
+          id: 'detach_bike',
+          label: '🚲 取下並騎單車',
+          variant: 'primary',
+          onPress: () => { detachAndMountBike(); },
+        });
+        if (!promptText) {
+          promptText = Math.abs(van.speed) > 0.1
+            ? '🔑 露營車停穩熄火後，才能取下單車騎乘'
+            : engineOn
+              ? '🔑 露營車已停妥 — 點「取下並騎單車」會先熄火再取下'
+            : touchOn
+              ? '點擊「取下並騎單車」— 隨時停車都能騎，騎回車尾再掛回車架'
+              : '按 E / F 取下登山自行車並騎乘 — 隨時停車都能騎';
+          promptAction = () => { detachAndMountBike(); };
+        }
+      } else if (
+        (bike.state === 'parked' || bike.state === 'walking') &&
+        distToBike < 3.2 &&
+        !touchActions.some((a) => a.id === 'mount_bike')
+      ) {
+        touchActions.unshift(
+          {
+            id: 'mount_bike',
+            label: bike.state === 'walking' ? '🚴 上車騎乘' : '🚴 騎乘單車',
+            variant: 'primary',
+            onPress: () => { detachAndMountBike(); },
+          },
+          bike.state === 'walking'
+            ? { id: 'park_bike', label: '🅿️ 放下單車', variant: 'secondary' as const, onPress: () => { parkWalkingBike(); } }
+            : { id: 'walk_bike', label: '🚶 牽著車走', variant: 'secondary' as const, onPress: () => { startWalkingBike(); } }
+        );
+        if (!promptText) {
+          promptText = touchOn ? '點擊「騎乘單車」上車' : '按 E 騎乘登山自行車';
+          promptAction = () => { detachAndMountBike(); };
+        }
+      }
+
+      // 靠近前門就給開門按鈕（2026-12-25 全面檢修）：以前只要白點
+      // 指到別的營地物件，靠近前門的備援就被取消，站在門前也沒鍵。
+      // 現在不管瞄準什麼，2.4m 內、且人在該門這一側就給鍵（不重複）。
+      if (state.mode === 'walking') {
+        const sideX = van.localSideX(camping.x, camping.z);
         const nearDriver = van.distanceToFrontDoor('driver', camping.x, camping.z);
         const nearPassenger = van.distanceToFrontDoor('passenger', camping.x, camping.z);
         const nearSide: FrontDoorSide | null =
-          nearDriver < 1.6 ? 'driver' : nearPassenger < 1.6 ? 'passenger' : null;
-        if (nearSide) {
+          nearDriver < 2.4 && sideX < 0.6 && sideX > -2.3 ? 'driver'
+          : nearPassenger < 2.4 && sideX > 0.6 && sideX < 2.3 ? 'passenger' : null;
+        if (nearSide && !touchActions.some((a) => a.id === 'enter_driver_door' || a.id === 'enter_passenger_door')) {
           if (!promptText) {
             promptText =
               nearSide === 'driver'
@@ -9203,6 +9408,7 @@ async function bootstrap(): Promise<void> {
   // --- EXPOSE DETERMINISTIC PLAYTEST & DEBUG HANDLE ---
   window.game = {
     state,
+    cabin, // 測試介面：車廂狀態（餐桌開合／坐姿）headless 驗證用
     getViewportInfo: () => ({
       cssWidth: canvas.clientWidth,
       cssHeight: canvas.clientHeight,
@@ -9242,7 +9448,7 @@ async function bootstrap(): Promise<void> {
       gender: heroGender, heroReady: hero.ready, companionReady: companion.ready,
       heroVisible: hero.visible, companionVisible: companion.visible,
       heroPos: hero.root.position.toArray(), companionPos: companion.root.position.toArray(),
-      bikeRiderOutfit: bike.getVisibleOutfit(), outfit: [...journey.outfit].sort(),
+      bikeRiderOutfit: bike.getVisibleOutfit(), bikeRiderVisible: bike.riderVisible, outfit: [...journey.outfit].sort(),
     }),
     startGame: () => startGame(),
     adminJump: (id: string) => adminJump(id, { loadAllGear: true, timePreset: 'keep' }),
@@ -9388,7 +9594,7 @@ async function bootstrap(): Promise<void> {
     getSurfaceHeightAt: (x: number, z: number, y?: number) => getSurfaceHeight(x, z, y),
     mountainDeckArea: MOUNTAIN_DECK_AREA,
     deployBikeParked: () => {
-      if (bike.state === 'racked') bike.detachToGround(van.getBikeDropPosition(), van.yaw - Math.PI * 0.55);
+      if (bike.state === 'racked') bike.detachToGround(van.getBikeDropPosition(), van.yaw + Math.PI / 2);
       state.bikeState = bike.state;
       return bike.state;
     },
