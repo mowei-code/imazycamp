@@ -613,13 +613,26 @@ export class TouchControls {
         e.stopPropagation();
         this.callbacks.onUserGesture?.();
         btn.classList.add('pressed');
+        // 按下就執行（2026-12-25 Mo 全面檢修：點什麼都打不開）：
+        // 情境鍵每幀依瞄準重算，手指按下到放開之間只要指令集合
+        // 變了，DOM 就重建、舊按鈕被移除，pointerup 永遠收不到，
+        // 點了像沒反應。按下即執行，pointerup 只清按壓狀態不重複。
+        btn.dataset.firedAt = String(performance.now());
+        this.actionHandlers.get(a.id)?.();
+      });
+      // 鍵盤／輔助點擊沒有 pointerdown：click 補執行，但手指點按
+      // 後緊跟的合成 click（400ms 內）不重複執行。
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (performance.now() - Number(btn.dataset.firedAt ?? 0) < 400) return;
+        this.actionHandlers.get(a.id)?.();
       });
       const clearPress = () => btn.classList.remove('pressed');
       btn.addEventListener('pointerup', (e) => {
         e.preventDefault();
         e.stopPropagation();
         clearPress();
-        this.actionHandlers.get(a.id)?.();
       });
       btn.addEventListener('pointercancel', clearPress);
       btn.addEventListener('pointerleave', clearPress);

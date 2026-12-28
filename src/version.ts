@@ -18,7 +18,7 @@
  * 並在 Mo 批准後同步 GitHub 備援頁（mazylab-carplay-remote），
  * 三處（首頁、本地遙控、備援遙控）版本必須一致。
  */
-export const GAME_VERSION = 'v.017';
+export const GAME_VERSION = 'v.024';
 
 /** 首頁版權宣告完整文字（唯一來源）。 */
 export const COPYRIGHT_NOTICE = `版權宣告：imazylab ${GAME_VERSION}`;

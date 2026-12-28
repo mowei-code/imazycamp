@@ -287,7 +287,7 @@ const BEACH_FORECOURT_PLANTERS = [[15.0, 11.2], [45.0, 11.2]] as const;
 
 export class PaidParkingSystem {
   public group = new THREE.Group();
-  private gateArms = new Map<string, { arm: THREE.Group; open01: number; hold: boolean }>();
+  private gateArms = new Map<string, { arm: THREE.Group; open01: number; hold: boolean; obstacle: Obstacle; homeX: number; homeZ: number }>();
   private chargerLeds = new Map<string, THREE.MeshStandardMaterial>();
   private chargeCable: THREE.Line;
   private cableMat = new THREE.LineBasicMaterial({ color: 0x14181e, linewidth: 3 });
@@ -448,7 +448,20 @@ export class PaidParkingSystem {
         i % 2 ? 0xffffff : 0xe1251b, { cast: false });
       if (armDir.x !== 0) seg.rotation.y = Math.PI / 2;
     }
-    this.gateArms.set(lot.id, { arm, open01: 0, hold: false });
+    // 閘桿本體碰撞（2026-12-26 Mo：人騎單車直接穿過欄杆）：桿放下
+    // 就是實體障礙，車／單車／步行／夥伴共用同一份清單擋住；桿抬起
+    // 超過 0.72 才移開障礙放行。動態物件參照常駐，update 每幀切換。
+    const armHalfLen = armReach / 2 + 0.15;
+    const armObsX = postX + armDir.x * (armReach / 2);
+    const armObsZ = postZ + armDir.z * (armReach / 2);
+    const obstacle: Obstacle = {
+      x: armObsX, z: armObsZ, radius: 0,
+      hw: armDir.x !== 0 ? armHalfLen : 0.09,
+      hl: armDir.z !== 0 ? armHalfLen : 0.09,
+      label: '收費閘門欄杆',
+      ...(lot.id === 'summit' ? { minY: gy - 0.5, maxY: gy + 1.6 } : {}),
+    };
+    this.gateArms.set(lot.id, { arm, open01: 0, hold: false, obstacle, homeX: armObsX, homeZ: armObsZ });
     // 閘門牌：雙立柱＋實體牌面，立在開口外側圍籬邊，不浮在車道上方
     const pose = gateSignPose(lot);
     for (const [px, pz] of pose.poles) {
@@ -524,11 +537,17 @@ export class PaidParkingSystem {
     this.chargeCable.visible = true;
   }
 
-  public update(dt: number, vanX: number, vanZ: number): void {
+  public update(dt: number, vanX: number, vanZ: number, playerX?: number, playerZ?: number): void {
     for (const lot of PAID_PARKING_LOTS) {
       const e = this.gateArms.get(lot.id);
       if (!e) continue;
-      const dist = Math.hypot(vanX - lot.gate.x, vanZ - lot.gate.z);
+      // 感應含步行／騎單車玩家（2026-12-26 Mo）：繳費後騎車到閘門
+      // 桿也要抬起放行，不能只認露營車、讓人車卡在桿前或穿桿。
+      // 未繳費 hold 時照樣鎖桿，碰撞障礙擋住不穿透。
+      let dist = Math.hypot(vanX - lot.gate.x, vanZ - lot.gate.z);
+      if (playerX !== undefined && playerZ !== undefined) {
+        dist = Math.min(dist, Math.hypot(playerX - lot.gate.x, playerZ - lot.gate.z));
+      }
       const target = dist < 8.5 && !e.hold ? 1 : 0;
       const step = dt / 1.4;
       e.open01 = THREE.MathUtils.clamp(
@@ -538,6 +557,9 @@ export class PaidParkingSystem {
       if (lot.gate.side === 'east') e.arm.rotation.x = -ease * 1.45;
       else if (lot.gate.side === 'west') e.arm.rotation.x = ease * 1.45;
       else e.arm.rotation.z = (gateMachinePose(lot).dx < 0 ? -1 : 1) * ease * 1.45;
+      // 桿未抬到位就是實體障礙；抬起後移開不擋通道。
+      if (e.open01 < 0.72) { e.obstacle.x = e.homeX; e.obstacle.z = e.homeZ; }
+      else { e.obstacle.x = 9999; e.obstacle.z = 9999; }
     }
   }
 
@@ -585,7 +607,10 @@ export class PaidParkingSystem {
           });
         }
       }
-      // 閘門機箱／繳費機／販賣機碰撞（閘口開口本身留空不擋車）
+      // 閘桿本體動態碰撞（放下擋人車、抬起放行，update 每幀切換）
+      const armEntry = this.gateArms.get(lot.id);
+      if (armEntry) obs.push(armEntry.obstacle);
+      // 閘門機箱／繳費機／販賣機碰撞
       const machine = gateMachinePose(lot);
       circ(machine.x, machine.z, 0.45, '收費閘門機', lot.id === 'summit' ? lot.groundY : undefined);
       for (const [px, pz] of gateSignPose(lot).poles) circ(px, pz, 0.22, '停車場標示牌柱', lot.id === 'summit' ? lot.groundY : undefined);

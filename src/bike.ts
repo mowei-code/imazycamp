@@ -189,6 +189,11 @@ export class MountainBikeController {
     }
   }
 
+  /** 測試/驗證用：騎士人物目前是否可見（牽車／停放應為 false，只有騎乘 true）。 */
+  public get riderVisible(): boolean {
+    return this.riderGroup.visible;
+  }
+
   /** 測試/驗證用：目前勾選且可見的騎士配件 id。 */
   public getVisibleOutfit(): string[] {
     const out: string[] = [];
@@ -326,7 +331,12 @@ export class MountainBikeController {
 
   // 每幀更新騎士位置與姿勢（update() 開頭呼叫，各狀態都會走這裡）
   private updateRider(): void {
-    if (this.riderMode === 'hidden') {
+    // 騎士人物就是主角本人（2026-12-26 Mo 第一幕截圖：牽車變三個人）。
+    // 只有騎乘時主角人物隱藏、由騎士人物代表主角；牽車／停放站立時
+    // 主角與夥伴兩個人物已在場，騎士人物再出現就變第三個人，還會跟
+    // 夥伴重疊跨在輪胎上，所以牽車／站立一律隱藏騎士人物，
+    // 由主角本人牽車、夥伴走另一側（main.ts 跟隨避開單車）。
+    if (this.riderMode !== 'riding') {
       this.riderGroup.visible = false;
       return;
     }
@@ -477,7 +487,9 @@ export class MountainBikeController {
     this.riderMode = 'standing';
   }
 
-  // 牽車跟隨：單車跟在玩家右側 0.95m，轉彎一起轉，輪子跟著走路速度轉
+  // 牽車跟隨：單車跟在玩家右側 0.62m（手邊牽車把的距離，車輪平面
+  // 離主角腿約 0.5m 不跨輪；舊 0.95m 正好壓在夥伴右後跟隨位上，
+  // 2026-12-26 Mo 截圖夥伴跨在輪胎上），轉彎一起轉，輪子跟著走路速度轉
   public followWalker(dt: number, px: number, pz: number, yaw: number, obstacles: Obstacle[] = []): void {
     if (this.state !== 'walking') return;
     // 由玩家位移算出走路速度（走路 4.2 m/s、跑步 7 m/s，牽車時玩家跑起來也跟得上）
@@ -489,8 +501,8 @@ export class MountainBikeController {
     const fwdZ = -Math.cos(yaw);
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    let tx = px + rightX * 0.95 + fwdX * 0.1;
-    let tz = pz + rightZ * 0.95 + fwdZ * 0.1;
+    let tx = px + rightX * 0.62 + fwdX * 0.15;
+    let tz = pz + rightZ * 0.62 + fwdZ * 0.15;
     // 牽車全域碰撞（2026-12-15）：目標先找空位、移動走子步進碰撞，
     // 單車與牽車人物不穿桌椅牆壁樹木
     if (obstacles.length) {
@@ -683,9 +695,16 @@ export class MountainBikeController {
       let nextX = this.x + fwdX * this.speed * h;
       let nextZ = this.z + fwdZ * this.speed * h;
 
-      // World bounds & shoreline limit (can cruise right along wet golden sand!)
-      nextX = THREE.MathUtils.clamp(nextX, -WORLD_HALF + 6, WORLD_HALF - 6);
-      nextZ = THREE.MathUtils.clamp(nextZ, -WORLD_HALF + 8, getShoreZ(nextX) - 1.0);
+      // 世界邊界（2026-12-25 Mo 隨時停車騎單車）：舊邊界只涵蓋海灘營地
+      // （±115），在便利商店/公路停車取下單車一騎就被夾到海灘角落瞬移。
+      // 邊界放大到涵蓋海岸公路全線（x 至 245、z 至 -1560）與山頂；
+      // 海岸線防落水只在海灘區（x<140）套用，公路區不夾 z 上限。
+      nextX = THREE.MathUtils.clamp(nextX, -WORLD_HALF - 20, 245);
+      nextZ = THREE.MathUtils.clamp(
+        nextZ,
+        -1560,
+        nextX < 140 ? getShoreZ(nextX) - 1.0 : 60
+      );
 
       // 全域碰撞：單車圓對全部障礙＋露營車身 OBB（不能騎穿車身/建築/樹）。
       const res = resolveObstacles(nextX, nextZ, 0.55, [
@@ -708,7 +727,7 @@ export class MountainBikeController {
     this.wheelSpin -= (this.speed * dt) / wheelRadius;
     if (this.frontWheel) this.frontWheel.rotation.x = -this.wheelSpin;
     if (this.rearWheel) this.rearWheel.rotation.x = -this.wheelSpin;
-    if (this.forkGroup) this.forkGroup.rotation.y = -this.steerAngle * 0.72;
+    if (this.forkGroup) this.forkGroup.rotation.y = this.steerAngle * 0.72; // 2026-12-26 Mo：前叉轉向與實際轉彎同向（左轉前輪向左），舊負號看起來左右相反
     // 只要車在往前走就踩踏板（速度越快踩得越快），停下來就停住
     if (this.crankGroup && this.speed > 0.2) {
       this.crankSpin -= (this.speed * dt) * 1.9;
