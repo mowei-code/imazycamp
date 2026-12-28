@@ -2487,7 +2487,7 @@ export class CampervanController {
    * Returns a clean ground position behind the rear rack to set down the detached mountain bike.
    */
   public getBikeDropPosition(): THREE.Vector3 {
-    const localDrop = new THREE.Vector3(1.15, 0, 3.85);
+    const localDrop = new THREE.Vector3(-2.15, 0, 2.7); // 車尾左後側空地（商店停車時右側貼店牆，左側是停車格空地）
     this.root.updateMatrixWorld(true);
     localDrop.applyMatrix4(this.root.matrixWorld);
     localDrop.y = getSurfaceHeight(localDrop.x, localDrop.z, this.y);
