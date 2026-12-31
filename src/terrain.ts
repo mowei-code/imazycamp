@@ -18,6 +18,60 @@ export function getShoreZ(x: number): number {
   return 31.0 + Math.sin(x * 0.04) * 5.0 + Math.cos(x * 0.022) * 3.2;
 }
 
+/**
+ * 黃金海岸產業道路縱斷面（2026-12-30 Mo 全面整頓）：
+ * 聯絡小路匯入點 x=88 高 2.22m，往西用 41m 長緩坡降到
+ * 智慧停車場／前庭坪面 1.85m；場前與往營地段全程同高，
+ * 不再在停車場東西邊緣突然掉 0.55m。高度只隨 x 變化，
+ * 車道橫向零坡度，左右輪同高、不再左右搖晃像要翻車。
+ */
+export function getGoldenCoastRoadHeight(x: number): number {
+  if (x >= 84) return 2.22;
+  if (x <= 47) return 1.85;
+  const u = (84 - x) / 37;
+  const sm = u * u * (3 - 2 * u);
+  return 2.22 + (1.85 - 2.22) * sm;
+}
+
+/** 產業道路南轉進金黃沙灘營地停車位的支線中心線。 */
+export const GOLDEN_BEACH_ACCESS_POINTS: [number, number][] = [
+  [15, 3.8], [11, 7.2], [7.5, 10.2], [5, 12], [3.2, 16.5], [2, 21.5],
+];
+const GOLDEN_BEACH_ACCESS_SEG_LENS: number[] = [];
+let goldenBeachAccessLength = 0;
+for (let i = 0; i < GOLDEN_BEACH_ACCESS_POINTS.length - 1; i++) {
+  const [ax, az] = GOLDEN_BEACH_ACCESS_POINTS[i];
+  const [bx, bz] = GOLDEN_BEACH_ACCESS_POINTS[i + 1];
+  const len = Math.hypot(bx - ax, bz - az);
+  GOLDEN_BEACH_ACCESS_SEG_LENS.push(len);
+  goldenBeachAccessLength += len;
+}
+/** 營地支線最近距離與沿線進度；高度由產業道路 1.85m 緩降到停車位 1.12m。 */
+export function getGoldenBeachAccessProgress(x: number, z: number): { dist: number; height: number } {
+  let bestDist = Infinity;
+  let bestArc = 0;
+  let acc = 0;
+  for (let i = 0; i < GOLDEN_BEACH_ACCESS_POINTS.length - 1; i++) {
+    const [ax, az] = GOLDEN_BEACH_ACCESS_POINTS[i];
+    const [bx, bz] = GOLDEN_BEACH_ACCESS_POINTS[i + 1];
+    const dx = bx - ax, dz = bz - az;
+    const lenSq = dx * dx + dz * dz;
+    const u = lenSq > 0 ? THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / lenSq, 0, 1) : 0;
+    const d = Math.hypot(x - (ax + dx * u), z - (az + dz * u));
+    if (d < bestDist) {
+      bestDist = d;
+      bestArc = acc + GOLDEN_BEACH_ACCESS_SEG_LENS[i] * u;
+    }
+    acc += GOLDEN_BEACH_ACCESS_SEG_LENS[i];
+  }
+  const u = THREE.MathUtils.clamp(bestArc / goldenBeachAccessLength, 0, 1);
+  // 路口前段先與產業道路／前庭同高，離開停車場坪面後才緩降，
+  // 支線收坡不拉低智慧停車場西緣、車輪不陷進瀝青坪。
+  const v = THREE.MathUtils.clamp((u - 0.16) / 0.84, 0, 1);
+  const sm = v * v * (3 - 2 * v);
+  return { dist: bestDist, height: 1.85 + (1.12 - 1.85) * sm };
+}
+
 // --- Mountain campsite (second scene, same art style: grass / pine / rock / dirt road) ---
 export const MOUNTAIN_CAMP = { x: -50, z: -68 }; // 螺旋內側陸地營地（離大馬路出口，泥土路進場）
 export const MOUNTAIN_OVERLOOK = { x: -55, z: -52.5 }; // 擴大後南側木棧觀景台，遠離車輛通道
@@ -651,17 +705,53 @@ function baseTerrainHeight(x: number, z: number): number {
     h += headBlend * 9.0 * roadGuard;
   }
 
-  // 黃金海岸智慧停車場前庭重整（2026-12-20 Mo）：閘門前整片
-  // 開拓 33.6×12.2m 迴轉空間，連同場內坪面 x13.2..46.8、
-  // z0.8..31 全面壓平到 1.85m，與海岸路及瀝青坪同高；不再
-  // 只留一條窄車道、旁邊是草坡與圍籬。邊緣 3m 緩坡接回沙地。
+  // 營地支線：產業道路南轉進沙灘停車位，中心線兩側 3.8m 全平、
+  // 8m 收坡，高度 1.85m 緩降到停車位 1.12m；舊版這段是未整地
+  // 沙丘（高低差逾 1m、左右傾斜），車開進營地一路搖晃。
+  if (x > -6 && x < 23 && z > -2 && z < 30) {
+    const access = getGoldenBeachAccessProgress(x, z);
+    if (access.dist < 8) {
+      const blend = 1 - THREE.MathUtils.smoothstep(access.dist, 3.8, 8);
+      h = h * (1 - blend) + access.height * blend;
+    }
+  }
+
+
+  // 黃金海岸智慧停車場前庭重整（2026-12-20 Mo；2026-12-30
+  // 產業道路全面整頓）：閘門前整片開拓 33.6×12.2m 迴轉空間，
+  // 連同場內坪面 x13.2..46.8、z0.8..31 全面壓平到 1.85m。
+  // 東／西／北邊緣改 7m 長距離收坡（舊版 3m 收坡在前庭兩端
+  // 形成陡坎，車跨邊緣左右輪高差大、車身搖晃像要翻車）；
+  // 南側近海只收 3m，不把坪面填進海裡。
   {
     const outX = Math.max(13.2 - x, 0, x - 46.8);
-    const outZ = Math.max(0.8 - z, 0, z - 31);
-    const outD = Math.hypot(outX, outZ);
-    if (outD < 3) {
-      const blend = 1 - THREE.MathUtils.smoothstep(outD, 0, 3);
+    const outNorth = Math.max(0.8 - z, 0);
+    const outSouth = Math.max(z - 31, 0) * (7 / 3);
+    const outD = Math.hypot(outX, Math.max(outNorth, outSouth));
+    if (outD < 7) {
+      const blend = 1 - THREE.MathUtils.smoothstep(outD, 0, 7);
       h = h * (1 - blend) + 1.85 * blend;
+    }
+  }
+
+  // 黃金海岸產業道路全段整頓（2026-12-30 Mo）：聯絡小路匯入
+  // （x≈88）→ 智慧停車場前庭 → 營地支線口，整條走廊依縱斷面
+  // 壓平。車道＋路肩半寬 4.8m 內完全貼齊縱斷面（橫向零坡度，
+  // 左右輪同高）；北側山坡用 14m 長收坡做路堤邊坡，南側沙灘
+  // 用 8.5m 收坡，不再有凹凸路面與陡坎。西端 x=-20..-34
+  // 緩退回原海岸路，不影響環山公路路口；東端 x=90..96 緩退
+  // 回聯絡小路走廊。
+  if (x > -34 && x < 96) {
+    const dz = z - getRoadCenterZ(x);
+    const roadDist = Math.abs(dz);
+    const latBlend = dz < 0
+      ? 1 - THREE.MathUtils.smoothstep(roadDist, 4.8, 14)
+      : 1 - THREE.MathUtils.smoothstep(roadDist, 4.8, 8.5);
+    if (latBlend > 0) {
+      const fadeEast = 1 - THREE.MathUtils.smoothstep(x, 90, 96);
+      const fadeWest = THREE.MathUtils.smoothstep(x, -34, -20);
+      const blend = latBlend * Math.min(fadeEast, fadeWest);
+      if (blend > 0) h = h * (1 - blend) + getGoldenCoastRoadHeight(x) * blend;
     }
   }
 
@@ -735,6 +825,8 @@ export function getSurfaceType(x: number, z: number): SurfaceType {
 
   // 黃金海岸收費停車場瀝青坪面
   if (x >= 13.2 && x <= 46.8 && z >= 0.8 && z <= 31) return 'road'; // 場內＋閘門前迴轉前庭
+  // 黃金海岸產業道路營地支線（整頓後壓實路面，不是沙地）
+  if (x > -6 && x < 23 && z > -2 && z < 30 && getGoldenBeachAccessProgress(x, z).dist < 3.8) return 'road';
   // Summit camp clearing is packed dirt, same as the coastal road surface
   const cb = MOUNTAIN_CAMP_BOUNDS;
   if (x >= cb.minX && x <= cb.maxX && z >= cb.minZ && z <= cb.maxZ) return 'road';
@@ -747,6 +839,9 @@ export function getSurfaceType(x: number, z: number): SurfaceType {
 
 export function getLocationName(x: number, z: number): string {
   if (getConnectorProgress(x, z).dist < 8) return '🛣 營地聯絡小路';
+  if (x > -6 && x < 23 && z > -2 && z < 30 && getGoldenBeachAccessProgress(x, z).dist < 5) return '🏖 黃金海岸產業道路';
+  if (x >= -20 && x <= 90 && Math.abs(z - getRoadCenterZ(x)) < 5.2) return '🏖 黃金海岸產業道路';
+  if (x >= 212 && x <= 278 && z >= -1210 && z <= -1128) return x > 262 ? '🏖 濱海營地沙灘' : '🌴 濱海露營場';
   if (x > 190 && z < -40) return '🌊 海岸公路';
   const cb2 = MOUNTAIN_CAMP_BOUNDS;
   if (x >= cb2.minX - 2 && x <= cb2.maxX + 2 && z >= cb2.minZ - 2 && z <= cb2.maxZ + 2) return '⛰ 山頂露營場';
@@ -818,11 +913,18 @@ export function createTerrain(scene: THREE.Scene): TerrainSystem {
     // separate ribbon mesh (phase2.ts), terrain under it only needs the
     // gravel shoulder fringe so the ribbon edge meets dirt, not grass.
     let roadW = 1.0 - THREE.MathUtils.smoothstep(coastalDist, 2.3, 4.6);
+    // 黃金海岸產業道路支線同樣鋪壓實路面材質，看見的路與高度一致；
+    // 支線直達沙灘停車位，不受下方近海淡出影響。
+    let accessRoadW = 0;
+    if (x > -6 && x < 23 && z > -2 && z < 30) {
+      accessRoadW = 1.0 - THREE.MathUtils.smoothstep(getGoldenBeachAccessProgress(x, z).dist, 2.6, 4.4);
+    }
     roadW = Math.max(roadW, 1.0 - THREE.MathUtils.smoothstep(connectorDist, 2.8, 5.2));
     roadW = Math.max(roadW, 0.9 * (1.0 - THREE.MathUtils.smoothstep(mountainDist, MOUNTAIN_SHOULDER_HALF, 5.6)));
     roadW = Math.max(roadW, 0.55 * (1.0 - THREE.MathUtils.smoothstep(campDist, 0, 5)));
     // Keep road subtle where it approaches very close to beach
     roadW *= THREE.MathUtils.smoothstep(shoreDist, 14, 21);
+    roadW = Math.max(roadW, accessRoadW);
 
     const rem = Math.max(0, 1.0 - roadW);
     sandW *= rem;

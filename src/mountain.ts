@@ -217,13 +217,15 @@ export class MountainSystem {
     const trim = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.18, 2.75), std(SAGE, 0.85));
     trim.position.y = 2.62;
     wash.add(trim);
+    // 雙坡屋頂：屋脊在中央最高、兩側往外下斜（2026-12-30 Mo：
+    // 舊符號相反，兩片屋頂變成中央低谷的反屋頂）。
     const roofL = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.12, 1.7), std(WOOD, 0.85));
     roofL.position.set(0, 3.0, -0.72);
-    roofL.rotation.x = 0.42;
+    roofL.rotation.x = -0.42;
     wash.add(roofL);
     const roofR = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.12, 1.7), std(WOOD, 0.85));
     roofR.position.set(0, 3.0, 0.72);
-    roofR.rotation.x = -0.42;
+    roofR.rotation.x = 0.42;
     wash.add(roofR);
     const door = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.9, 0.08), std(WOOD_DARK, 0.9));
     door.position.set(0, 0.95, 1.33);
@@ -404,7 +406,11 @@ export class MountainSystem {
       // 南側木棧觀景區。車與人不再共用同一塊擁擠坪面。
       slabBox(18.4, 0.09, 24.4, -36.7, cy + 0.055, -62.7, '#454b52');
       flatSlab(12.4, 18, 3.2, -54.5, -62, cy + 0.075, '#6f9e57', 0.07); // 草地退回多邊形內，不懸出西緣／斜切
-      slabBox(2.3, 0.08, 24.5, -47.2, cy + 0.065, -64, '#c9b995');
+      // 中央碎石板整塊拿掉（2026-12-30 Mo：進入營場前平台有
+      // 一塊不必要的板子，車子會撞到）：舊板 x=-47.2、北端到
+      // z=-76.25，正好橫切泥土路進單格停車灣的車行路線，凸起
+      // 板邊壓在輪胎／車身掃掠範圍。拿掉後露出同高橋面，入口
+      // 路線不再有一塊凸板；橫向步道與步道燈保留不動。
       slabBox(16.5, 0.08, 2.2, -54.5, cy + 0.07, -64, '#c9b995');
       slabBox(12.2, 0.1, 4.9, -54.4, cy + 0.06, -52.5, '#8a6544');
       for (let x = -60.2; x <= -48.6; x += 1.15) slabBox(0.07, 0.025, 4.7, x, cy + 0.125, -52.5, '#6f4f33');

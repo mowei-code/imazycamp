@@ -82,6 +82,8 @@ const JUMP_GROUPS: { title: string; badge: string; items: { id: string; label: s
     title: '跳段測試・景點營地', badge: '海岸／山頂／觀景',
     items: [
       { id: 'beach', label: '🏖 金黃海岸營地', hint: '車停營地停車位，人下車' },
+      { id: 'coastal', label: '🌴 濱海露營場', hint: '車停車泊格，人站小廣場' },
+      { id: 'coastal-gate', label: '🌴 濱海營地木門外', hint: '公路上駕駛座，測感應開門進場' },
       { id: 'summit', label: '⛰ 山頂營地', hint: '車停山頂單格，人下車' },
       { id: 'overlook', label: '🔭 山頂觀景台', hint: '人站觀景台旁，車停山頂' },
       { id: 'viewpoint', label: '📸 山路觀景點', hint: '車停觀景停車格，人下車' },

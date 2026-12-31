@@ -287,6 +287,8 @@ const BEACH_FORECOURT_PLANTERS = [[15.0, 11.2], [45.0, 11.2]] as const;
 
 export class PaidParkingSystem {
   public group = new THREE.Group();
+  /** 每座停車場的場景群組（依玩家距離分段顯示，2026-12-30 效能）。 */
+  private lotGroups = new Map<string, THREE.Group>();
   private gateArms = new Map<string, { arm: THREE.Group; open01: number; hold: boolean; obstacle: Obstacle; homeX: number; homeZ: number }>();
   private chargerLeds = new Map<string, THREE.MeshStandardMaterial>();
   private chargeCable: THREE.Line;
@@ -308,6 +310,7 @@ export class PaidParkingSystem {
     const g = new THREE.Group();
     g.name = `paid-parking-${lot.id}`;
     this.group.add(g);
+    this.lotGroups.set(lot.id, g);
     const gy = lot.groundY;
     const b = lot.bounds;
     const cx = (b.minX + b.maxX) / 2;
@@ -539,6 +542,19 @@ export class PaidParkingSystem {
 
   public update(dt: number, vanX: number, vanZ: number, playerX?: number, playerZ?: number): void {
     for (const lot of PAID_PARKING_LOTS) {
+      // 分段顯示：離玩家 340m 以上的停車場不參與繪製／陰影遍歷
+      // （濱海營地抵達後原本五座全常駐）。閘桿感應／碰撞在下方
+      // 照常更新，開近 340m 內自動恢復顯示，不影響進出繳費。
+      const lotGroup = this.lotGroups.get(lot.id);
+      if (lotGroup) {
+        const cx = (lot.bounds.minX + lot.bounds.maxX) / 2;
+        const cz = (lot.bounds.minZ + lot.bounds.maxZ) / 2;
+        const focusX = playerX ?? vanX;
+        const focusZ = playerZ ?? vanZ;
+        const show = Math.hypot(cx - focusX, cz - focusZ) < 300 ||
+          Math.hypot(cx - vanX, cz - vanZ) < 300;
+        if (lotGroup.visible !== show) lotGroup.visible = show;
+      }
       const e = this.gateArms.get(lot.id);
       if (!e) continue;
       // 感應含步行／騎單車玩家（2026-12-26 Mo）：繳費後騎車到閘門
