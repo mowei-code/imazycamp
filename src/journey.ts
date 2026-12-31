@@ -5,6 +5,7 @@ import type { GearType, Obstacle } from './types';
 import { attachParkedCar } from './parkedCars';
 import { CABIN_PACKAGE } from './cabinPackage';
 import { PAID_PARKING_LOTS } from './parkingLots';
+import { CoastalCamp, COASTAL_CAMP, inCoastalCamp } from './coastalCamp';
 import { normalizeImportedMaterial, normalizeImportedModel, prepareTextureForIPad } from './materialFallback';
 import { applyWindSway, buildDetailedTrees, type DetailedTreePoint } from './vegetation';
 import {
@@ -59,6 +60,15 @@ export const JOURNEY_DESTINATIONS: JourneyDestinationDef[] = [
     photoKind: 'mountain', photo: { dx: 1.38, dy: 1.58, w: 1.12, h: 0.94 },
     tag: '⛰ 去山上山頂營地', tagColor: 'rgba(30,90,70,0.95)',
     gateSub: '歡迎光臨 ⛰', site: 'mountain',
+  },
+  {
+    // 濱海露營場（2026-12-30 Mo）：過 7-Eleven 智慧停車場約 50m
+    // 公路東側木柵門進場，五木平台圍小廣場、車泊分區、草地通沙灘。
+    // site 沿用 beach 抵達玩法（底部裝備列／露營互動），位置在公路段。
+    id: 'coastal', name: '濱海露營場', shortName: '濱海營地', icon: '🌴',
+    photoKind: 'beach', photo: { dx: 0.52, dy: 0.62, w: 1.12, h: 0.82 },
+    tag: '🌴 去濱海露營場', tagColor: 'rgba(24,110,90,0.95)',
+    gateSub: '歡迎光臨 🌴', site: 'beach',
   },
   // 未來新營地加在這裡，例如湖邊、森林、星空營地（照片牆下方預留空框）。
 ];
@@ -1676,6 +1686,17 @@ export class JourneySystem {
   private highwayGroup: THREE.Group | null = null;
   /** 營地聯絡小路：常駐顯示，營地回望也看得到路接進來（不隨 stage 隱藏）。 */
   private connectorGroup: THREE.Group | null = null;
+  /**
+   * 公路／聯絡小路分段顯示索引（2026-12-30 Mo 濱海到達後操作卡很久）：
+   * 濱海營地在公路段內，抵達後整條 1.4km 公路（兩店、隧道、橋、
+   * 家前停車場、招牌）原本全部留在繪製與陰影遍歷裡。改為依焦點
+   * 距離只顯示 320m 內的分段；路面／草地／沙灘／海面等長條幾何
+   * 與目的地牌不分段，近處場景與碰撞完全不變，開近自動恢復。
+   */
+  private highwayChunks: { obj: THREE.Object3D; cx: number; cz: number; span: number }[] | null = null;
+  private connectorChunks: { obj: THREE.Object3D; cx: number; cz: number; span: number }[] | null = null;
+  private highwayVisibleChunks = 0;
+  private highwayTotalChunks = 0;
   private connectorSignPosts: { x: number; z: number }[] = [];
   /** 公路東側海面／濕沙泡沫波紋 shader 時間 uniform（無貼圖）。 */
   private shoreTime = { value: 0 };
@@ -1710,6 +1731,8 @@ export class JourneySystem {
   public familyMartModelMeshes = 0;
   /** 7-Eleven GLB 已載入的 mesh 數（合併材質後約 15），供驗證。 */
   public sevenModelMeshes = 0;
+  /** 濱海露營場（公路東側 z=-1158 木柵門進場）。 */
+  public coastalCamp = new CoastalCamp();
   /** 商店 GLB 分段載入狀態：遠店卸載釋放貼圖，避免新場景累積壓垮 iPad 材質。 */
   private storeGlbLoaders = new Map<string, () => Promise<void>>();
   private storeGlbLoaded = new Map<string, THREE.Group>();
@@ -3643,6 +3666,7 @@ export class JourneySystem {
     sea.rotation.x = -Math.PI / 2;
     sea.position.set(HIGHWAY_X + 80, fy - 0.35, midZ);
     g.add(sea);
+    g.add(this.coastalCamp.group);
     // 護欄（便利商店出入口留缺口，車才開得進停車區；東側另留
     // 家門口車道匯入缺口，護欄從匯入點之後才開始）
     for (const side of [-1, 1]) {
@@ -3654,6 +3678,7 @@ export class JourneySystem {
         if (lot.id === 'familymart' && side > 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
         if (lot.id === 'seven' && side < 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
       }
+      if (side > 0) gaps.push([COASTAL_CAMP.entrance.z - 10, COASTAL_CAMP.entrance.z + 10]);
       gaps.sort((a, b) => b[0] - a[0]);
       if (side > 0) gaps.unshift([-72, -44]);
       let cursor = -44;
@@ -5451,6 +5476,47 @@ export class JourneySystem {
     this.applyVisibility();
   }
 
+  /** 建立分段索引：量每個直接子物件的世界包圍盒中心與跨度。 */
+  private buildChunks(group: THREE.Group): { obj: THREE.Object3D; cx: number; cz: number; span: number }[] {
+    const destSignObjs = new Set<THREE.Object3D>();
+    for (const signs of this.destSigns.values()) for (const s of signs) destSignObjs.add(s);
+    const chunks: { obj: THREE.Object3D; cx: number; cz: number; span: number }[] = [];
+    const box3 = new THREE.Box3();
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    group.updateMatrixWorld(true);
+    for (const obj of group.children) {
+      if (destSignObjs.has(obj)) continue; // 目的地牌由 setDestination 控制顯示
+      if (obj === this.coastalCamp.group) continue; // 濱海營地本體永遠顯示
+      box3.setFromObject(obj);
+      if (box3.isEmpty()) continue;
+      box3.getCenter(center);
+      box3.getSize(size);
+      chunks.push({ obj, cx: center.x, cz: center.z, span: Math.max(size.x, size.z) });
+    }
+    return chunks;
+  }
+
+  /** 依焦點距離開關分段：跨度大的長條幾何（路面／海面）永遠顯示。 */
+  private applyChunks(
+    chunks: { obj: THREE.Object3D; cx: number; cz: number; span: number }[],
+    radius: number,
+  ): number {
+    let visible = 0;
+    for (const c of chunks) {
+      const dist = Math.hypot(c.cx - this.focusX, c.cz - this.focusZ) - c.span / 2;
+      const show = c.span > 260 || dist < radius;
+      if (c.obj.visible !== show) c.obj.visible = show;
+      if (show) visible++;
+    }
+    return visible;
+  }
+
+  /** 效能驗證：公路分段目前顯示／總數。 */
+  public highwayVisibleInfo(): { visibleChunks: number; totalChunks: number } {
+    return { visibleChunks: this.highwayVisibleChunks, totalChunks: this.highwayTotalChunks };
+  }
+
   private applyVisibility(): void {
     const inLiving = this.isLivingStage();
     if (this.livingGroup) this.livingGroup.visible = inLiving;
@@ -5467,11 +5533,24 @@ export class JourneySystem {
         ((this.stage === 'highway' || this.stage === 'returning') && nearHighway && this.focusZ > -240);
     }
     if (this.highwayGroup) {
-      this.highwayGroup.visible = (this.stage === 'garage' || this.stage === 'highway' || this.stage === 'returning') && nearHighway;
+      // 濱海營地在公路段：抵達後人在營地也要看得見營地/公路佈景
+      const atCoastal = inCoastalCamp(this.focusX, this.focusZ);
+      this.highwayGroup.visible = ((this.stage === 'garage' || this.stage === 'highway' || this.stage === 'returning') && nearHighway) ||
+        (this.stage === 'arrived' && atCoastal);
+      if (this.highwayGroup.visible) {
+        if (!this.highwayChunks) this.highwayChunks = this.buildChunks(this.highwayGroup);
+        this.highwayVisibleChunks = this.applyChunks(this.highwayChunks, 280);
+        this.highwayTotalChunks = this.highwayChunks.length;
+      }
     }
-    if (this.connectorGroup) this.connectorGroup.visible = true;
+    if (this.connectorGroup) {
+      this.connectorGroup.visible = true;
+      if (!this.connectorChunks) this.connectorChunks = this.buildChunks(this.connectorGroup);
+      this.applyChunks(this.connectorChunks, 300);
+    }
     this.updateStoreGlbLifecycle();
-    this.group.visible = this.isActive();
+    // 濱海營地抵達後 highwayGroup 仍要顯示，父 group 不能整組關掉
+    this.group.visible = this.isActive() || !!this.highwayGroup?.visible;
   }
 
   // ---------- 流程 ----------
@@ -6001,6 +6080,11 @@ export class JourneySystem {
 
   /** 距目的地營地（顯示用 km，全程公路＋聯絡小路＋海岸路約 5.0 km）。 */
   public distanceKm(x: number, z: number): number {
+    if (this.destination === 'coastal') {
+      // 濱海營地在公路段東側：距離以入口 z=-1158 計，不走聯絡小路全程換算
+      if (x > 170) return Math.max(0, z - COASTAL_CAMP.entrance.z + 30) / 1000;
+      return Math.hypot(x - COASTAL_CAMP.park.x, z - COASTAL_CAMP.park.z) / 1000;
+    }
     const conn = getConnectorProgress(x, z);
     let remain: number;
     if (conn.dist < 10) remain = CONNECTOR_LENGTH - conn.arc + 92;
@@ -6336,6 +6420,7 @@ export class JourneySystem {
         if (lot.id === 'familymart' && side > 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
         if (lot.id === 'seven' && side < 0) gaps.push([lot.gate.z - 11, lot.gate.z + 11]);
       }
+      if (side > 0) gaps.push([COASTAL_CAMP.entrance.z - 10, COASTAL_CAMP.entrance.z + 10]);
       gaps.sort((a, b) => b[0] - a[0]);
       if (side > 0) gaps.unshift([-72, -44]);
       let cursor = -44;
@@ -6515,6 +6600,7 @@ export class JourneySystem {
     }
     // 家前停車場閘桿本體（動態參照，update 依開合切換位置）
     obs.push(this.homeGateArmObstacle);
+    obs.push(...this.coastalCamp.getObstacles());
     return obs;
   }
 
@@ -6545,6 +6631,7 @@ export class JourneySystem {
       }
       let minWalkX = HIGHWAY_X - 27;
       let maxWalkX = HIGHWAY_X + 27;
+      if (inCoastalCamp(x, z)) maxWalkX = 278; // 濱海營地草地＋沙灘步行範圍
       if (Math.abs(z + 640) < 20) minWalkX = HIGHWAY_X - 38;
       if (Math.abs(z + 1080) < 20) maxWalkX = HIGHWAY_X + 38;
       for (const lot of PAID_PARKING_LOTS) {
@@ -6594,6 +6681,11 @@ export class JourneySystem {
     this.doorSensorPos = { x, z, active };
   }
   public garageDoorOpen01(): number { return this.doorOpen01; }
+  /** 濱海木門感應：汽車／單車／行人任一接近門口就往裡開。 */
+  public setCoastalSensor(pts: { x: number; z: number }[]): void {
+    this.coastalCamp.setSensorPoints(pts);
+  }
+  public coastalGateOpen01(): number { return this.coastalCamp.gateOpen01; }
   public storeDoorOpen01(id: string): number { return this.storeDoors.get(id)?.open01 ?? 0; }
 
   public update(dt: number): void {
@@ -6605,6 +6697,7 @@ export class JourneySystem {
       this.updateStoreGlbLifecycle();
     }
     this.shoreTime.value = this.elapsed; // 公路海面泡沫／波紋推進
+    this.coastalCamp.update(dt);
     // 客廳電視靜音循環：約 6fps 把影片畫格畫到電視貼圖（面板開著時不用）；
     // 電視本體在畫面中不大，6fps/256x144 足夠且大幅降低貼圖上傳量。
     // 鏡頭沒看向電視（背對／畫面外）或頁面在背景時完全不畫、不上傳，
