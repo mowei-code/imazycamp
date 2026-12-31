@@ -34,6 +34,7 @@ import { sleepFadeToBlack } from './tent';
 import { Phase2Scenery, DeparturePackUI, VIEWPOINT_PARK, VIEWPOINT_SIGN } from './phase2';
 import { PaidParkingSystem, PAID_PARKING_LOTS, paidLotById, inPaidLot, paidLotAttractionDist, type PaidParkingLot, type PaidParkingStall } from './parkingLots';
 import { JourneySystem, JOURNEY_ITEMS, JOURNEY_DESTINATIONS, HIGHWAY_STORES, GARAGE_VAN, HIGHWAY_X, HIGHWAY_END_Z, SOFA_POS, JOURNEY_INDOOR_ZONES, destinationDef, journeyItemDef, highwayLaneX, homeDrivewayCurve, chooseStoreStall, STORE_STALL_Z, HOME_PARK_STALL_X, HOME_PARK_STALL_Z, HOME_PARK_GATE, STORE_STALL_CENTER_U, STORE_STALL_OCCUPIED, CAFE_STOOL_U, type HighwayStoreDef } from './journey';
+import { COASTAL_CAMP, inCoastalCamp } from './coastalCamp';
 import { COPYRIGHT_NOTICE, GAME_VERSION } from './version';
 import { AdminMenu, type AdminJumpOptions } from './admin';
 
@@ -1514,7 +1515,7 @@ async function bootstrap(): Promise<void> {
   // 目的地／停靠點／速度 → 沿公路（全家／7-Eleven／機器人咖啡停靠）或
   // 山路（海邊⇄山頂）自動行駛。控制器在 autopilot.ts，輸出油門／方向
   // 給既有 van.update，碰撞護欄全沿用；手動操作立即接管取消。 ---
-  type AutopilotDest = 'beach' | 'mountain' | 'home';
+  type AutopilotDest = 'beach' | 'mountain' | 'coastal' | 'home';
   const autopilot = {
     status: 'off' as 'off' | 'driving' | 'paused',
     dest: 'beach' as AutopilotDest,
@@ -1904,7 +1905,7 @@ async function bootstrap(): Promise<void> {
     return autopilot.dest === 'home' ? van.z < store.z - 30 : van.z > store.z + 30;
   };
   const autopilotDestName = (): string =>
-    autopilot.dest === 'home' ? '家（車庫→客廳）' : autopilot.dest === 'mountain' ? '山頂露營場' : '金黃沙灘營地';
+    autopilot.dest === 'home' ? '家（車庫→客廳）' : autopilot.dest === 'mountain' ? '山頂露營場' : autopilot.dest === 'coastal' ? '濱海露營場' : '金黃沙灘營地';
 
   /** 依目前路段組路線：公路靠右車道＋商店倒車入格；營地海岸路靠右＋環山公路靠右。 */
   const buildAutopilotRoute = (): AutopilotRoute | null => {
@@ -2078,7 +2079,10 @@ async function bootstrap(): Promise<void> {
       } else {
         // 公路上：先併入靠右車道
         points.push({ x: van.x, z: van.z });
-        lateralTo(van.z, van.z + dirZ * 18, van.x, laneX);
+        // 濱海入口在前方不遠時，併入車道段不能 overshoot 過轉彎點再回頭
+        const mergeZ = outbound && autopilot.dest === 'coastal'
+          ? Math.max(van.z + dirZ * 18, -1138) : van.z + dirZ * 18;
+        lateralTo(van.z, mergeZ, van.x, laneX);
       }
 
       // 商店停靠：靠右行駛 → 過格定位停穩 → 倒車弧入空位 → 前進駛出
@@ -2122,7 +2126,24 @@ async function bootstrap(): Promise<void> {
       }
 
       // 終點段
-      if (outbound) {
+      if (outbound && autopilot.dest === 'coastal') {
+        // 濱海露營場：過 7-Eleven 智慧停車場約 50m，路邊木柵門
+        // 左轉東行進場（感應開門），柏油路南轉車泊分區停入格。
+        if (points[points.length - 1].z > -1140) pushPt(laneX, -1140, { maxSpeed: 3.2 });
+        for (const pt of bezierTurnPts(
+          { x: laneX, z: -1140 }, { x: laneX, z: COASTAL_CAMP.entrance.z },
+          { x: 222, z: COASTAL_CAMP.entrance.z }, { maxSpeed: 1.3 })) pushPt(pt.x, pt.z, pt);
+        pushPt(234, COASTAL_CAMP.entrance.z, { maxSpeed: 1.6 });
+        for (const pt of bezierTurnPts(
+          { x: 234, z: COASTAL_CAMP.entrance.z }, { x: 233, z: COASTAL_CAMP.entrance.z },
+          { x: 233, z: -1166 }, { maxSpeed: 1.2 })) pushPt(pt.x, pt.z, pt);
+        pushPt(233, -1184, { maxSpeed: 1.6 });
+        for (const pt of bezierTurnPts(
+          { x: 233, z: -1184 }, { x: 233, z: -1190 },
+          { x: 232, z: -1190 }, { maxSpeed: 1.1 })) pushPt(pt.x, pt.z, pt);
+        pushPt(COASTAL_CAMP.park.x, -1190, { maxSpeed: 1.0 });
+        pushPt(COASTAL_CAMP.park.x, COASTAL_CAMP.park.z, { maxSpeed: 0.7, precise: true });
+      } else if (outbound) {
         // 公路南端收窄、減速，接到聯絡小路去程車道（不再轉場）
         pushPt(laneX, -1448, { maxSpeed: 12 });
         pushPt(207.65, -1462, { maxSpeed: 10 });
@@ -2305,9 +2326,45 @@ async function bootstrap(): Promise<void> {
         van.x, van.z
       );
     }
+    if (inCoastalCamp(van.x, van.z) && van.x > 214) {
+      // 已在濱海營地：去濱海＝停入車泊格；回家/去其他營地＝
+      // 車泊坪北上、柏油路西行出木門、右轉北上靠右車道接公路路線。
+      const exitPts: RoutePoint[] = [
+        { x: van.x, z: van.z },
+        { x: 232, z: -1190, maxSpeed: 1.0 },
+        { x: 233, z: -1184, maxSpeed: 1.2 },
+        { x: 233, z: -1166, maxSpeed: 1.6 },
+        { x: 234, z: COASTAL_CAMP.entrance.z, maxSpeed: 1.4 },
+        { x: 218, z: COASTAL_CAMP.entrance.z, maxSpeed: 1.2 },
+        ...bezierTurnPts({ x: 218, z: COASTAL_CAMP.entrance.z },
+          { x: 203.65, z: COASTAL_CAMP.entrance.z }, { x: 203.65, z: -1140 }, { maxSpeed: 1.3 }),
+      ];
+      if (autopilot.dest === 'coastal') {
+        return { points: [...exitPts.slice(0, 1),
+          { x: 232, z: -1190, maxSpeed: 1.0 },
+          { x: COASTAL_CAMP.park.x, z: -1190, maxSpeed: 0.9 },
+          { x: COASTAL_CAMP.park.x, z: COASTAL_CAMP.park.z, maxSpeed: 0.7, precise: true }],
+          stops: [], destName: autopilotDestName(), cruiseSpeed: speeds.road };
+      }
+      if (autopilot.dest === 'home') {
+        const hw = buildHighwayRoute(false);
+        return { points: [...exitPts, ...hw.points.slice(1)],
+          stops: hw.stops, destName: autopilotDestName(), cruiseSpeed: speeds.highway };
+      }
+      // 去金黃沙灘/山頂：出營地南下公路接聯絡小路
+      const hw = buildHighwayRoute(true);
+      return { points: [...exitPts.slice(0, -3),
+        ...bezierTurnPts({ x: 218, z: COASTAL_CAMP.entrance.z },
+          { x: 208.35, z: COASTAL_CAMP.entrance.z }, { x: 208.35, z: -1176 }, { maxSpeed: 1.3 }),
+        ...hw.points.slice(1), ...connectorLanePts(true), ...destSegmentPts()],
+        stops: hw.stops, destName: autopilotDestName(), cruiseSpeed: speeds.highway };
+    }
     if (parkedStoreNow || paidNow || van.x > 190 || homeStallIndexAt() >= 0) {
       // 車庫/公路出發去營地：公路三站 → 小路 → 海岸路 → 停車位/山頂
       const hw = buildHighwayRoute(true);
+      if (autopilot.dest === 'coastal') {
+        return { points: hw.points, stops: hw.stops, destName: autopilotDestName(), cruiseSpeed: speeds.highway };
+      }
       return {
         points: [...hw.points, ...connectorLanePts(true), ...destSegmentPts()],
         stops: hw.stops,
@@ -2532,6 +2589,33 @@ async function bootstrap(): Promise<void> {
     van.setAutopilotOn(autopilot.status !== 'off');
   };
 
+  // 自駕跟車／超車狀態（2026-12-30 Mo：前車慢要打方向燈超車，
+  // 不能一直碰撞）。phase: follow=安全跟車等待機會、signal-left=
+  // 左燈預告、passing=對向車道超越、signal-right=右燈預告回車道、
+  // returning=回靠右車道、abort=對向逼近退回前車後方。
+  const overtake = {
+    phase: 'off' as 'off' | 'follow' | 'signal-left' | 'passing' | 'signal-right' | 'returning' | 'abort',
+    leaderId: -1,
+    dir: -1 as 1 | -1,
+    phaseT: 0,
+    cooldownT: 0,
+    leaderGapM: Infinity,
+    leaderSpeed: 0,
+    oncomingGapM: Infinity,
+    signal: 'off' as 'off' | 'left' | 'right',
+    passes: 0,
+  };
+  const resetOvertake = (keepPasses = false): void => {
+    overtake.phase = 'off';
+    overtake.leaderId = -1;
+    overtake.phaseT = 0;
+    overtake.leaderGapM = Infinity;
+    overtake.leaderSpeed = 0;
+    overtake.oncomingGapM = Infinity;
+    overtake.signal = 'off';
+    if (!keepPasses) overtake.passes = 0;
+  };
+
   const startAutopilot = (): void => {
     const can = autopilotCanStart();
     if (!can.ok) {
@@ -2556,6 +2640,7 @@ async function bootstrap(): Promise<void> {
     autopilot.nextStopIdx = 0;
     autopilot.progressArc = 0;
     autopilot.reversing = false;
+    resetOvertake();
     autopilot.status = 'driving';
     autopilot.context = ctx;
     autopilot.pausedStopName = null;
@@ -2651,6 +2736,270 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  /**
+   * 自駕交通感知（2026-12-30 Mo）：路線控制器只跟折線、不看車，
+   * 前車慢／排隊／煞停時露營車會一路頂上去碰撞。這裡在公路直線段
+   * 先安全跟車煞停；確認對向車道淨空距離足夠完成超越＋回車道，
+   * 才左燈預告→換到對向車道超車→右燈預告→回靠右車道。對向有車、
+   * 隧道／商店／停車場閘門／營地入口／即將轉彎一律不超，只跟車。
+   * 手動接管在 autopilotDriveInput 更前面處理，碰搖桿立即取消。
+   */
+  const applyTrafficControl = (
+    step: { throttle: number; steer: number; targetSpeed: number; remainingM: number; reversing: boolean; haltGate: boolean },
+    dt: number,
+  ): { throttle: number; steer: number; targetSpeed: number } | null => {
+    if (autopilot.status !== 'driving' || !autopilot.route || step.reversing || step.haltGate) {
+      if (overtake.phase !== 'off') resetOvertake();
+      return null;
+    }
+    overtake.cooldownT = Math.max(0, overtake.cooldownT - dt);
+    overtake.phaseT += dt;
+    const pts = autopilot.route.points;
+    const arcs = autopilot.arcs;
+    const arc = autopilot.progressArc;
+    const pAhead = pointAtArc(pts, arcs, arc + 70);
+    const pNow = pointAtArc(pts, arcs, arc + 2);
+    const routeDz = pAhead.z - pNow.z;
+    // 只在南北向公路段感知交通車；聯絡小路／海岸路／山路不介入。
+    if (van.x < 198.5 || van.x > 213.5 || van.z > -95 || van.z < -1410 || Math.abs(routeDz) < 52) {
+      if (overtake.phase === 'passing' || overtake.phase === 'signal-right' || overtake.phase === 'returning') {
+        // 已在超車中卻接近路線轉彎：先回靠右車道，不留在對向車道。
+        overtake.phase = 'returning';
+      } else if (overtake.phase !== 'off') resetOvertake();
+      if (overtake.phase !== 'returning') return null;
+    }
+    const dir = (routeDz < 0 ? -1 : 1) as 1 | -1;
+    overtake.dir = dir;
+    const normalLaneX = dir < 0 ? 208.35 : 203.65;
+    const passLaneX = dir < 0 ? 203.65 : 208.35;
+    const cruise = autopilot.route.cruiseSpeed;
+    const traffic = coastalLife.getTrafficState();
+    const gapOf = (c: { z: number; length: number }): number =>
+      dir * (c.z - van.z) - (c.length / 2 + 2.85);
+    const sameDir = traffic
+      .filter((c) => c.dir === dir && Math.abs(c.laneX - normalLaneX) < 0.35)
+      .map((c) => ({ ...c, gap: gapOf(c) }))
+      .filter((c) => c.gap > -14)
+      .sort((a, b) => a.gap - b.gap);
+    const leader = (overtake.leaderId >= 0
+      ? sameDir.find((c) => c.id === overtake.leaderId)
+      : undefined) ?? sameDir[0] ?? null;
+    const oncoming = traffic
+      .filter((c) => c.dir !== dir && Math.abs(c.laneX - passLaneX) < 0.35)
+      .map((c) => ({ ...c, ahead: dir * (c.z - van.z) }))
+      .filter((c) => c.ahead > -12)
+      .sort((a, b) => a.ahead - b.ahead)[0] ?? null;
+    overtake.oncomingGapM = oncoming ? oncoming.ahead : Infinity;
+
+    const steerToLane = (laneX: number): number => {
+      const look = 13 + Math.abs(van.speed) * 0.75;
+      const desiredYaw = Math.atan2(-(laneX - van.x), -(dir * look));
+      let err = desiredYaw - van.yaw;
+      while (err > Math.PI) err -= Math.PI * 2;
+      while (err < -Math.PI) err += Math.PI * 2;
+      return THREE.MathUtils.clamp(err * 2.4, -0.72, 0.72);
+    };
+    const throttleFor = (targetSpeed: number): number => {
+      const err = targetSpeed - van.speed;
+      if (err < -1.6) return -0.95;
+      return THREE.MathUtils.clamp(err * 0.55, -0.9, 0.8);
+    };
+    const setOvertakeSignal = (signal: 'off' | 'left' | 'right'): void => {
+      overtake.signal = signal;
+      setAutoSignal(signal);
+    };
+
+    if (!leader) {
+      overtake.leaderGapM = Infinity;
+      overtake.leaderSpeed = 0;
+      if (overtake.phase === 'passing' || overtake.phase === 'signal-left') {
+        overtake.phase = 'signal-right';
+        overtake.phaseT = 0;
+      }
+      if (overtake.phase === 'signal-right' || overtake.phase === 'returning' || overtake.phase === 'abort') {
+        if (overtake.phase === 'signal-right' && overtake.phaseT < 0.75) {
+          setOvertakeSignal('right');
+          return { throttle: throttleFor(Math.max(cruise, 6)), steer: steerToLane(passLaneX), targetSpeed: Math.max(cruise, 6) };
+        }
+        overtake.phase = 'returning';
+        setOvertakeSignal('right');
+        if (Math.abs(van.x - normalLaneX) < 0.45) {
+          overtake.passes++;
+          overtake.cooldownT = 4;
+          resetOvertake(true);
+          clearAutoSignal();
+          return null;
+        }
+        return { throttle: throttleFor(Math.max(cruise, 6)), steer: steerToLane(normalLaneX), targetSpeed: Math.max(cruise, 6) };
+      }
+      if (overtake.phase !== 'off') resetOvertake();
+      return null;
+    }
+
+    overtake.leaderId = leader.id;
+    overtake.leaderGapM = leader.gap;
+    overtake.leaderSpeed = leader.speed;
+    // 車隊最前方：間距 <28m 的同向車視為一串，必須整串超完才回車道，
+    // 不能切回兩輛車中間。
+    let platoonFront = leader;
+    for (const c of sameDir) {
+      if (c.gap - platoonFront.gap < 28 && c.gap >= platoonFront.gap) platoonFront = c;
+    }
+    const clearOfPlatoon = dir * (van.z - platoonFront.z) - (2.85 + platoonFront.length / 2);
+    const passSpeed = THREE.MathUtils.clamp(Math.max(cruise + 2, leader.speed + 3.4, 9), 6, 17);
+    const clearDist = Math.max(0, -clearOfPlatoon) + 11;
+    const relSpeed = passSpeed - platoonFront.speed;
+    const passTime = relSpeed > 1.2 ? clearDist / relSpeed + 3.6 : Infinity;
+    const oncomingNeed = oncoming ? (passSpeed + oncoming.speed) * passTime + 65 : 0;
+    const oncomingSafe = !oncoming || oncoming.ahead > oncomingNeed;
+
+    // 禁止超車區：隧道、商店出入口、智慧停車場閘門、濱海入口、
+    // 家門口匯入與南端聯絡小路大彎。跟車煞停在這些區照常運作。
+    const noPassZones: [number, number][] = [
+      [-545, -415],
+      ...HIGHWAY_STORES.map((st) => [st.z - 58, st.z + 58] as [number, number]),
+      ...PAID_PARKING_LOTS
+        .filter((lot) => lot.id === 'familymart' || lot.id === 'seven')
+        .map((lot) => [lot.gate.z - 58, lot.gate.z + 58] as [number, number]),
+      [COASTAL_CAMP.entrance.z - 72, COASTAL_CAMP.entrance.z + 72],
+      [-150, -80],
+      [-1460, -1395],
+    ];
+    const distToNoPass = Math.min(...noPassZones.map(([zMin, zMax]) => {
+      if (van.z >= zMin && van.z <= zMax) return 0;
+      if (dir < 0) return van.z > zMax ? van.z - zMax : Infinity;
+      return van.z < zMin ? zMin - van.z : Infinity;
+    }));
+    // 路線前方 95m 內有停靠／倒車／換檔／低速機動點，或路線離開
+    // 靠右車道（轉入商店／營地），都不開始超車。
+    let routeClear = step.remainingM > 110;
+    const stop = autopilot.route.stops[autopilot.nextStopIdx];
+    if (stop && arcs[stop.pointIndex] - arc < 100) routeClear = false;
+    for (let i = 0; i < pts.length; i++) {
+      if (arcs[i] < arc || arcs[i] > arc + 100) continue;
+      const p = pts[i];
+      if (p.reverse || p.halt || (p.maxSpeed !== undefined && p.maxSpeed < 6)) routeClear = false;
+    }
+    for (const aheadM of [15, 40, 75]) {
+      const p = pointAtArc(pts, arcs, arc + aheadM);
+      if (Math.abs(p.x - normalLaneX) > 1.35) routeClear = false;
+    }
+    const overtakeAllowed = routeClear && distToNoPass > clearDist + 42 && relSpeed > 1.8;
+    const needPass = leader.gap < 44 &&
+      (leader.speed < cruise - 0.8 || leader.speed < 5.5);
+
+    // 安全跟車上限：依前車速度與間距提早煞車，永遠不用碰撞當煞車。
+    const desiredGap = 8 + Math.max(Math.abs(van.speed), leader.speed) * 0.55;
+    let followCap = leader.speed + THREE.MathUtils.clamp((leader.gap - desiredGap) * 0.5, -3.2, 4);
+    if (leader.gap < 5) followCap = Math.min(followCap, leader.speed * 0.7);
+    if (leader.gap < 3.2) followCap = Math.min(followCap, leader.speed < 0.5 ? 0 : leader.speed * 0.45);
+    followCap = Math.max(0, followCap);
+
+    switch (overtake.phase) {
+      case 'signal-left': {
+        setOvertakeSignal('left');
+        if (!needPass || !overtakeAllowed || !oncomingSafe) {
+          overtake.phase = 'follow';
+          overtake.phaseT = 0;
+          break;
+        }
+        if (overtake.phaseT >= 0.9 && leader.gap > 10) {
+          overtake.phase = 'passing';
+          overtake.phaseT = 0;
+        }
+        // 間距太近先拉開跟車距離再換車道，不帶著逼近速度切出去。
+        const cap = leader.gap <= 10
+          ? followCap
+          : Math.min(Math.max(followCap, leader.speed + 0.6), passSpeed);
+        return { throttle: throttleFor(cap), steer: steerToLane(normalLaneX), targetSpeed: cap };
+      }
+      case 'passing': {
+        setOvertakeSignal(Math.abs(van.x - passLaneX) < 0.55 ? 'off' : 'left');
+        // 已超完被追蹤的前車後，下一輛同向車若還在 44m 外，
+        // 代表車隊已整串超完，立刻打右燈回車道，不留在對向車道追遠車。
+        if (clearOfPlatoon > 7 || leader.gap > 44) {
+          overtake.phase = 'signal-right';
+          overtake.phaseT = 0;
+          setOvertakeSignal('right');
+          return { throttle: throttleFor(Math.max(cruise, leader.speed + 1)), steer: steerToLane(passLaneX), targetSpeed: Math.max(cruise, leader.speed + 1) };
+        }
+        const oncomingThreat = oncoming &&
+          oncoming.ahead < (Math.abs(van.speed) + oncoming.speed) * 3 + 25;
+        if (oncomingThreat && clearDist > 14 && leader.speed > 2.5) {
+          overtake.phase = 'abort';
+          overtake.phaseT = 0;
+          hud.showToast('🚐 對向有車接近 — 放慢退回前車後方，不硬超', 2800);
+        } else {
+          const target = oncomingThreat ? Math.min(17.5, passSpeed + 1.5) : passSpeed;
+          return { throttle: throttleFor(target), steer: steerToLane(passLaneX), targetSpeed: target };
+        }
+        break;
+      }
+      case 'signal-right': {
+        setOvertakeSignal('right');
+        if (overtake.phaseT >= 0.75) {
+          overtake.phase = 'returning';
+          overtake.phaseT = 0;
+        }
+        return { throttle: throttleFor(Math.max(cruise, leader.speed + 1)), steer: steerToLane(passLaneX), targetSpeed: Math.max(cruise, leader.speed + 1) };
+      }
+      case 'returning': {
+        setOvertakeSignal('right');
+        if (Math.abs(van.x - normalLaneX) < 0.45) {
+          overtake.passes++;
+          overtake.cooldownT = 4;
+          resetOvertake(true);
+          clearAutoSignal();
+          return null;
+        }
+        return { throttle: throttleFor(Math.max(cruise, leader.speed + 0.8)), steer: steerToLane(normalLaneX), targetSpeed: Math.max(cruise, leader.speed + 0.8) };
+      }
+      case 'abort': {
+        setOvertakeSignal('right');
+        const behindGap = leader.gap > 7;
+        // 已退到前車後方（或前車已遠離）就用巡航速度回車道，
+        // 不能停在對向車道不動。
+        const cap = behindGap ? Math.max(cruise, 6) : Math.max(0, leader.speed - 1.4);
+        if (behindGap && Math.abs(van.x - normalLaneX) < 0.5) {
+          overtake.phase = 'follow';
+          overtake.cooldownT = 6;
+          overtake.phaseT = 0;
+          break;
+        }
+        return {
+          throttle: throttleFor(cap),
+          steer: steerToLane(behindGap ? normalLaneX : passLaneX),
+          targetSpeed: cap,
+        };
+      }
+      default:
+        break;
+    }
+
+    // off / follow：先跟車；機會安全才打左燈預告超車。
+    if (needPass) {
+      overtake.phase = 'follow';
+      if (overtakeAllowed && oncomingSafe && overtake.cooldownT <= 0 &&
+          leader.gap > 10.5 && leader.gap < 36 && Math.abs(van.x - normalLaneX) < 1.1) {
+        overtake.phase = 'signal-left';
+        overtake.phaseT = 0;
+        setOvertakeSignal('left');
+        hud.showToast('🚐 前車較慢 — 打左方向燈，確認對向淨空後超車', 3000);
+      }
+      const cap = Math.min(followCap, Math.max(cruise, leader.speed + 1.2));
+      return { throttle: throttleFor(cap), steer: steerToLane(normalLaneX), targetSpeed: cap };
+    }
+    if (overtake.phase === 'follow') {
+      overtake.phase = 'off';
+      overtake.leaderId = -1;
+    }
+    // 前車不慢但間距被壓縮（前車煞車）：仍以跟車上限煞停防撞。
+    if (leader.gap < desiredGap + 6 && followCap < step.targetSpeed) {
+      return { throttle: throttleFor(followCap), steer: steerToLane(normalLaneX), targetSpeed: followCap };
+    }
+    return null;
+  };
+
   const continueAutopilot = (): void => {
     if (autopilot.status !== 'paused') return;
     if (state.mode !== 'driving') {
@@ -2674,6 +3023,7 @@ async function bootstrap(): Promise<void> {
         }
       }
     }
+    resetOvertake();
     autopilot.status = 'driving';
     autopilot.pausedStopName = null;
     autopilot.pausedInStall = false;
@@ -2686,6 +3036,7 @@ async function bootstrap(): Promise<void> {
   const cancelAutopilot = (toast?: string): void => {
     garageAutoParkExit = false;
     if (autopilot.status === 'off') return;
+    resetOvertake();
     clearAutoSignal();
     autopilot.status = 'off';
     autopilot.route = null;
@@ -3954,6 +4305,7 @@ async function bootstrap(): Promise<void> {
     autopilot.nextStopIdx = 0;
     autopilot.progressArc = 0;
     autopilot.reversing = false;
+    resetOvertake();
     autopilot.status = 'driving';
     autopilot.pausedStopName = null;
     autopilot.pausedInStall = false;
@@ -4060,6 +4412,14 @@ async function bootstrap(): Promise<void> {
       return { throttle: 0, steer: 0, handbrake: true };
     }
     syncAutopilotVisuals();
+    // 交通感知覆寫：跟車煞停／打燈超車優先於路線巡航速度；
+    // 跟著停住的前車等待時不觸發下方停滯自救去頂前車。
+    const trafficInput = applyTrafficControl(step, dt);
+    if (trafficInput) {
+      autopilotStuckT = 0;
+      autopilotBlockedT = 0;
+      return { throttle: trafficInput.throttle, steer: trafficInput.steer, handbrake: false };
+    }
     // 停滯自救（Mo 影片：剩餘距離停滯數秒慢慢蹭）：行駛中車速近零
     // 超過 2.5 秒就低速蠕行脫困，不無限卡住。
     if (Math.abs(van.speed) < 0.12 && step.remainingM > 3 && step.targetSpeed > 0.3 && !step.haltGate) autopilotStuckT += dt;
@@ -4350,6 +4710,15 @@ async function bootstrap(): Promise<void> {
       HOME_PARK_STALL_Z.filter((_, i) => i !== 4).length, false,
       inHomeParking(van.x, van.z),
     );
+    // 濱海營地附近智慧停車感應（2026-12-30 Mo）：接近 7-Eleven
+    // 後方智慧停車場時，CarPlay 提示同時標明濱海營地就在前方。
+    if (Math.hypot(van.x - COASTAL_CAMP.entrance.x, van.z - COASTAL_CAMP.entrance.z) < 130) {
+      const sevenLot = PAID_PARKING_LOTS.find((l) => l.id === 'seven')!;
+      addCandidate('coastal-smart', '濱海營地・7-Eleven 後方智慧停車場',
+        sevenLot.gate.x, sevenLot.gate.z,
+        sevenLot.stalls.filter((stall) => !stall.occupied).length, true,
+        inPaidLot(sevenLot, van.x, van.z, van.y));
+    }
     for (const lot of PAID_PARKING_LOTS) {
       addCandidate(
         lot.id, lot.shortName, lot.gate.x, lot.gate.z,
@@ -5499,6 +5868,7 @@ async function bootstrap(): Promise<void> {
         if (lot.id === 'seven') minX = Math.min(minX, lot.bounds.minX + 7.6);
       }
     }
+    if (inCoastalCamp(van.x, van.z)) maxX = Math.max(maxX, 261); // 濱海營地柏油路/車泊坪
     const clampedX = THREE.MathUtils.clamp(van.x, minX, maxX);
     if (clampedX !== van.x) {
       if (Math.abs(clampedX - van.x) > 0.01) van.boundaryHits++;
@@ -5515,7 +5885,7 @@ async function bootstrap(): Promise<void> {
    * 正式小路走進去，不淡入轉場、不突然衝進營場）。海邊目的地進海岸
    * 營地區、山頂目的地到山頂停車區（或在海邊下車先到海邊）觸發。
    */
-  const arriveAtCampsite = (site: 'beach' | 'mountain'): void => {
+  const arriveAtCampsite = (site: 'beach' | 'mountain', coastal = false): void => {
     if (journey.stage !== 'highway' && journey.stage !== 'garage') return;
     state.site = site;
     if (site === 'beach') state.tasks.beach = true;
@@ -5526,7 +5896,9 @@ async function bootstrap(): Promise<void> {
     hud.showToast(
       site === 'mountain'
         ? `⛰ 沿聯絡小路與環山公路抵達山頂露營場！停好車下車，裝備都在車上，開始露營${bought ? ` — 便利商店買了${bought}` : ''}`
-        : `🏖 沿聯絡小路匯入海岸路，抵達金黃沙灘營地！停好車下車，裝備都在車上，開始露營${bought ? ` — 便利商店買了${bought}` : ''}`,
+        : coastal
+          ? `🌴 抵達濱海露營場！車停車泊分區，木平台與小廣場營火在東側草地，沙灘小路往東走${bought ? ` — 便利商店買了${bought}` : ''}`
+          : `🏖 沿聯絡小路匯入海岸路，抵達金黃沙灘營地！停好車下車，裝備都在車上，開始露營${bought ? ` — 便利商店買了${bought}` : ''}`,
       4600
     );
   };
@@ -7413,7 +7785,9 @@ async function bootstrap(): Promise<void> {
           }
           syncJourneyState();
           const destSite = destinationDef(journey.destination).site;
-          if (destSite === 'beach' && coastalNow && van.x < 36) {
+          if (journey.destination === 'coastal' && inCoastalCamp(van.x, van.z) && van.x > 220) {
+            arriveAtCampsite('beach', true);
+          } else if (destSite === 'beach' && journey.destination !== 'coastal' && coastalNow && van.x < 36) {
             arriveAtCampsite('beach');
           } else if (
             destSite === 'mountain' &&
@@ -7870,7 +8244,8 @@ async function bootstrap(): Promise<void> {
     // 海岸營地區或山頂營地區，就切 arrived，底部設備列才會恢復。
     // 以前只認步行下車與駕駛座標，停好先進車廂再出來時階段卡在
     // highway，journey-before-camp 把設備橫條一直藏著。
-    const vanAtBeachCamp = van.x < 112 && van.z > -58 && van.z < 30;
+    const vanAtBeachCamp = (van.x < 112 && van.z > -58 && van.z < 30) ||
+      (inCoastalCamp(van.x, van.z) && van.x > 220);
     const vanAtSummitCamp =
       Math.hypot(van.x - MOUNTAIN_PARK.x, van.z - MOUNTAIN_PARK.z) < 22 ||
       Math.hypot(van.x - MOUNTAIN_CAMP.x, van.z - MOUNTAIN_CAMP.z) < 26;
@@ -7887,6 +8262,11 @@ async function bootstrap(): Promise<void> {
     // Update environment & effects (automatic 24h day-night cycle + dynamic weather)
     checkHomeParking();
     checkPaidParking(dt);
+    journey.setCoastalSensor([
+      { x: van.x, z: van.z },
+      { x: camping.x, z: camping.z },
+      { x: bike.x, z: bike.z },
+    ]);
     journey.update(dt);
     journey.setIndoorLighting(atmosphere.nightFactor, atmosphere.rainIntensity);
     atmosphere.update(dt, elapsed, focusVec, true);
@@ -9367,6 +9747,19 @@ async function bootstrap(): Promise<void> {
         driveAt(-43.6, -78.5, 0);
         label = '山頂停車場閘門外';
         break;
+      case 'coastal':
+        journey.setDestination('coastal');
+        journey.arrive();
+        van.teleport(COASTAL_CAMP.park.x, COASTAL_CAMP.park.z, COASTAL_CAMP.park.yaw);
+        walkAt(COASTAL_CAMP.plaza.x - 4, COASTAL_CAMP.plaza.z, -Math.PI / 2);
+        label = '濱海露營場';
+        break;
+      case 'coastal-gate':
+        journey.setDestination('coastal');
+        journey.startHighway();
+        driveAt(highwayLaneX(true), -1132, 0);
+        label = '濱海營地木門外（公路）';
+        break;
       case 'beach':
         journey.arrive();
         van.teleport(BEACH_PARK.x, BEACH_PARK.z, 0.5 + Math.PI);
@@ -9660,8 +10053,17 @@ async function bootstrap(): Promise<void> {
       turnSignal: van.turnSignal, autoSignal,
       collisionFrames: van.collisionFrames, boundaryHits: van.boundaryHits, lastCollisionAt: van.lastCollisionAt,
       reversing: autopilot.reversing, progressArc: Math.round(autopilot.progressArc),
+      overtake: {
+        phase: overtake.phase, leaderId: overtake.leaderId, dir: overtake.dir,
+        leaderGapM: Number.isFinite(overtake.leaderGapM) ? Number(overtake.leaderGapM.toFixed(1)) : null,
+        leaderSpeed: Number(overtake.leaderSpeed.toFixed(1)),
+        oncomingGapM: Number.isFinite(overtake.oncomingGapM) ? Number(overtake.oncomingGapM.toFixed(1)) : null,
+        signal: overtake.signal, passes: overtake.passes,
+      },
       routePoints: autopilot.route ? autopilot.route.points.map((pt) => ({ x: Number(pt.x.toFixed(1)), z: Number(pt.z.toFixed(1)), reverse: !!pt.reverse, halt: !!pt.halt })) : [],
     }),
+    debugSetTraffic: (specs: { dir: 1 | -1; z: number; speed: number; cruise?: number }[]) => coastalLife.debugSetTraffic(specs),
+    getTrafficState: () => coastalLife.getTrafficState(),
     setAutopilotDest: (d: AutopilotDest) => { autopilot.dest = d; if (d === 'home' && autopilot.stops.size === 0) for (const st of HIGHWAY_STORES) autopilot.stops.add(st.id); },
     setJourneySelection: (ids: string[]) => { journey.setSelectedItems(ids); if (journey.stage === 'garage') journey.confirmGearSelection(); syncJourneyState(); return [...journey.selected]; },
     setOutfit: (ids: string[]) => { journey.outfit = new Set(ids); journey.onOutfitChange?.(ids); return [...journey.outfit]; },
@@ -9700,6 +10102,7 @@ async function bootstrap(): Promise<void> {
     })),
     toggleCharging: () => toggleCharging(),
     getNearbyParkingAlert: () => nearbyParkingAlert(),
+    getCoastalGate: () => ({ open01: journey.coastalGateOpen01(), entrance: COASTAL_CAMP.entrance, park: COASTAL_CAMP.park, platforms: COASTAL_CAMP.platforms }),
     payPaidParking: (id: string) => { const lot = paidLotById(id); return lot ? payPaidParking(lot) : false; },
     getDoorInfo: () => ({
       garage: journey.garageDoorOpen01(),
@@ -9723,7 +10126,7 @@ async function bootstrap(): Promise<void> {
     // 診斷：模擬 iPad 貼圖上傳失敗（移除所有 map），驗證平面保險色不整片黑
     debugStripMaps: () => { const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; let n = 0; scene.traverse((o) => { const mesh = o as THREE.Mesh; const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]; for (const m of mats) { const sm = m as THREE.MeshStandardMaterial; if (sm && sm.map) { sm.map = black; sm.needsUpdate = true; n++; } } }); return n; },
     getCoastalLifeInfo: () => ({ ...coastalLife.getInfo(), ecology: roadsideEcology.getInfo() }),
-    getPerfInfo: () => ({ pixelRatio, pixelRatioCap, fps: Math.round(perfFps), textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, programs: renderer.info.programs?.length ?? 0, visiblePointLights: lightBudgetStats.points, visibleSpotLights: lightBudgetStats.spots }),
+    getPerfInfo: () => ({ pixelRatio, pixelRatioCap, fps: Math.round(perfFps), textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, programs: renderer.info.programs?.length ?? 0, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, visiblePointLights: lightBudgetStats.points, visibleSpotLights: lightBudgetStats.spots, highwayVisible: journey.highwayVisibleInfo() }),
     setCarPlayPower: (on: boolean) => van.setCarPlayPower(on),
     cancelAutopilot: () => cancelAutopilot(),
     closeCarPlay: () => carplayUI.close(),
@@ -9877,7 +10280,14 @@ async function bootstrap(): Promise<void> {
       light.getWorldPosition(lightWorldPos);
       const dist = lightWorldPos.distanceTo(camera.position);
       const reach = Math.max(30, (light.distance || 20) * 2.4);
-      return { light, dist, want: light.intensity > 0.01 && dist < reach };
+      // 分段顯示隱藏的遠處商店／隧道父層裡的燈不算入預算：
+      // 父層不可見的燈 Three 本來就不收進 shader，若還佔 8 盞名額
+      // 會讓實際燈數變少觸發重編（2026-12-30 濱海效能分段）。
+      let parentVisible = true;
+      for (let p = light.parent; p; p = p.parent) {
+        if (!p.visible) { parentVisible = false; break; }
+      }
+      return { light, dist, parentVisible, want: parentVisible && light.intensity > 0.01 && dist < reach };
     });
     // 可見燈「數量」必須恆定（2026-12-21 Mo 海岸公路卡幾秒）：
     // visible 燈數一變，Three 就重編所有材質 shader，行駛中每
@@ -9887,7 +10297,9 @@ async function bootstrap(): Promise<void> {
     let points = 0;
     let spots = 0;
     const ranked = scored.sort((a, b) =>
-      (Number(b.want) - Number(a.want)) || (a.dist - b.dist));
+      (Number(b.want) - Number(a.want)) ||
+      (Number(b.parentVisible) - Number(a.parentVisible)) ||
+      (a.dist - b.dist));
     for (const e of ranked) {
       if (e.light instanceof THREE.SpotLight) { e.light.visible = spots < 3; if (e.light.visible) spots++; }
       else { e.light.visible = points < 8; if (e.light.visible) points++; }
