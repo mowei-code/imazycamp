@@ -36,6 +36,13 @@ export function resolveObstacles(
       const o = obstacles[i];
       if (bodyY !== undefined && o.minY !== undefined && o.maxY !== undefined &&
         (bodyY > o.maxY + 0.25 || bodyY + 1.8 < o.minY)) continue;
+      // 距離快速排除（2026-12-30 效能）：全域障礙上千個，每幀
+      // 車／單車／人物／夥伴／鏡頭反覆全掃；遠處障礙先用軸向
+      // 距離排除，不做三角函數。近處解算完全沿用原邏輯不變。
+      const reach = radius + (o.hw !== undefined && o.hl !== undefined
+        ? Math.max(o.hw, o.hl) * 1.42
+        : o.radius);
+      if (Math.abs(x - o.x) > reach || Math.abs(z - o.z) > reach) continue;
       if (o.hw !== undefined && o.hl !== undefined) {
         // --- OBB：轉到障礙局部座標，找最近點 ---
         const yaw = o.yaw ?? 0;
@@ -115,6 +122,10 @@ export function isBlocked(x: number, z: number, radius: number, obstacles: Obsta
   for (const o of obstacles) {
     if (bodyY !== undefined && o.minY !== undefined && o.maxY !== undefined &&
       (bodyY > o.maxY + 0.25 || bodyY + 1.8 < o.minY)) continue;
+    const reach = radius + (o.hw !== undefined && o.hl !== undefined
+      ? Math.max(o.hw, o.hl) * 1.42
+      : o.radius);
+    if (Math.abs(x - o.x) > reach || Math.abs(z - o.z) > reach) continue;
     if (o.hw !== undefined && o.hl !== undefined) {
       const yaw = o.yaw ?? 0;
       const cos = Math.cos(yaw);
