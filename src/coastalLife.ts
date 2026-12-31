@@ -20,6 +20,19 @@ import { getRoadCenterZ, getShoreZ, getTerrainHeight } from './terrain';
 
 type Pose = 'stand' | 'walk' | 'sit' | 'recline' | 'lie';
 
+/** 公路交通車即時狀態（自駕跟車／超車判斷用，2026-12-30 Mo）。 */
+export interface HighwayTrafficState {
+  id: number;
+  laneX: number;
+  z: number;
+  dir: 1 | -1;
+  speed: number;
+  cruise: number;
+  length: number;
+  width: number;
+  braking: boolean;
+}
+
 interface BeachPerson {
   x: number; z: number; y: number; yaw: number; pose: Pose;
   skin: string; top: string; bottom: string; hair: string;
@@ -824,6 +837,38 @@ export class CoastalLifeSystem {
 
   /** 交通車動態 OBB：main 併入 allObstacles，玩家車／單車／人物都不能穿過。 */
   getTrafficObstacles(): Obstacle[] { return this.traffic.map((c) => c.obstacle); }
+
+  /** 自駕感知：回傳每輛交通車的車道／位置／方向／速度，不靠碰撞猜前車。 */
+  getTrafficState(): HighwayTrafficState[] {
+    return this.traffic.map((c, id) => ({
+      id, laneX: c.laneX, z: c.z, dir: c.dir, speed: c.speed,
+      cruise: c.cruise, length: c.length, width: c.width, braking: c.braking,
+    }));
+  }
+
+  /**
+   * 驗證專用：把指定交通車放到確定位置／速度，其餘車停到路段兩端
+   * 不干擾情境（cruise=0 不會自己開回來）。只供 headless 實駕測試
+   * 重現慢車／對向車／停住前車，玩家流程不會呼叫。
+   */
+  debugSetTraffic(specs: { dir: 1 | -1; z: number; speed: number; cruise?: number }[]): void {
+    this.traffic.forEach((car, i) => {
+      const spec = specs[i];
+      if (spec) {
+        car.dir = spec.dir;
+        car.laneX = spec.dir < 0 ? 208.35 : 203.65;
+        car.z = spec.z;
+        car.speed = spec.speed;
+        car.cruise = spec.cruise ?? spec.speed;
+      } else {
+        car.speed = 0;
+        car.cruise = 0;
+        car.z = car.dir < 0 ? -1446 : -90;
+      }
+      car.braking = false;
+    });
+    this.updateTrafficVisuals();
+  }
 
   private updateTrafficVisuals(): void {
     if (!this.trafficBatches.length) return;

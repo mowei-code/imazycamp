@@ -550,11 +550,14 @@ export class CampHUD {
     return this.pauseOpen;
   }
 
-  // 首頁麥力寶互動（2026-12-22 Mo 批准設計圖）：靜態圖取代影片，
-  // 點麥力寶輪流打招呼、標題五字跟著彈跳；只切 class，不跑計時迴圈、不卡。
+  // 首頁麥力寶互動（2026-12-22 Mo 批准設計圖；2026-12-30 活潑化）：
+  // 透明圖層 CSS 彈跳搖擺（造型材質不重畫），進首頁主動打招呼、
+  // 之後每 11 秒換一句短招呼；點她跳一下、標題五字跟著彈跳。
+  // 只切 class＋低頻計時器，動畫全走 transform，不卡首頁。
   private bindTitleMailibao(): void {
     const btn = document.getElementById('btn-title-mailibao') as HTMLButtonElement | null;
     const bubble = document.getElementById('title-mailibao-bubble');
+    const layer = document.getElementById('title-mailibao-layer');
     const heading = this.titleEl.querySelector<HTMLElement>('.title-heading');
     if (!btn || !bubble) return;
     const lines = [
@@ -564,22 +567,33 @@ export class CampHUD {
     ];
     let idx = 0;
     let hideTimer: number | null = null;
-    btn.addEventListener('click', () => {
+    const greet = () => {
       bubble.textContent = lines[idx % lines.length];
       idx++;
       btn.classList.add('show-bubble');
       btn.classList.remove('cheer');
+      layer?.classList.remove('cheer');
       heading?.classList.remove('cheer');
       void btn.offsetWidth;
       btn.classList.add('cheer');
+      layer?.classList.add('cheer');
       heading?.classList.add('cheer');
       if (hideTimer !== null) window.clearTimeout(hideTimer);
       hideTimer = window.setTimeout(() => {
         btn.classList.remove('show-bubble', 'cheer');
+        layer?.classList.remove('cheer');
         heading?.classList.remove('cheer');
         hideTimer = null;
-      }, 3200);
-    });
+      }, 3400);
+    };
+    btn.addEventListener('click', greet);
+    // 進首頁先主動招呼；只在首頁顯示時低頻輪播，進遊戲不打擾。
+    window.setTimeout(() => {
+      if (!this.titleEl.classList.contains('hidden')) greet();
+    }, 650);
+    window.setInterval(() => {
+      if (!this.titleEl.classList.contains('hidden') && !document.hidden) greet();
+    }, 11000);
   }
 
   public showGameplay(): void {
