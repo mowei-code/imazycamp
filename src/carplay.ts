@@ -151,7 +151,7 @@ export interface AutopilotOverlayState {
   status: 'off' | 'driving' | 'paused';
   /** 目前所在路段：garage/highway 可停靠商店；campsite 山路換營地；none 不可啟動。 */
   context: 'garage' | 'highway' | 'campsite' | 'returning' | 'none';
-  dest: 'beach' | 'mountain' | 'home';
+  dest: 'beach' | 'mountain' | 'coastal' | 'home';
   /** 已勾選停靠點 id（familymart/seven/robotcafe）。 */
   stops: string[];
   /** 各停靠點是否還來得及停（已通過／不在本路段就不可勾）。 */
@@ -188,7 +188,7 @@ export interface CarPlayOverlayCallbacks {
   onMusicSelect: (idx: number) => void;
   onMusicRepeatCycle: () => void;
   onMusicSeek: (frac: number) => void;
-  onAutopilotDest: (dest: 'beach' | 'mountain' | 'home') => void;
+  onAutopilotDest: (dest: 'beach' | 'mountain' | 'coastal' | 'home') => void;
   onAutopilotToggleStop: (stopId: string) => void;
   onAutopilotSpeed: (mode: 'slow' | 'normal' | 'fast') => void;
   onAutopilotStart: () => void;
@@ -857,6 +857,7 @@ export class CarPlayOverlayUI {
               <div class="cp-ap-label">🎯 目的地</div>
               <div class="cp-ap-row">
                 <button class="cp-ap-btn" data-ap-dest="beach">🏖 海邊金黃沙灘營地</button>
+              <button class="cp-ap-btn" data-ap-dest="coastal">🌴 濱海露營場（7-Eleven 後 50m）</button>
                 <button class="cp-ap-btn" data-ap-dest="mountain">⛰ 山頂露營場</button>
                 <button class="cp-ap-btn" data-ap-dest="home">🏠 回家（車庫→客廳）</button>
               </div>
@@ -1704,7 +1705,7 @@ export class CarPlayOverlayUI {
       case 'control-engine': cb.onToggleEngine(); return true;
       case 'pay-parking': cb.onPayParking(); return true;
       case 'ap-dest':
-        if (cmd.value === 'beach' || cmd.value === 'mountain' || cmd.value === 'home') { cb.onAutopilotDest(cmd.value); return true; }
+        if (cmd.value === 'beach' || cmd.value === 'coastal' || cmd.value === 'mountain' || cmd.value === 'home') { cb.onAutopilotDest(cmd.value); return true; }
         return false;
       case 'ap-stop':
         if (typeof cmd.value === 'string' && ['familymart', 'seven', 'robotcafe', 'viewpoint'].includes(cmd.value)) { cb.onAutopilotToggleStop(cmd.value); return true; }
@@ -1799,7 +1800,7 @@ export class CarPlayOverlayUI {
       this.callbacks.onMusicSeek((e.clientX - rect.left) / rect.width);
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-ap-dest]').forEach((btn) => {
-      btn.addEventListener('click', () => this.callbacks.onAutopilotDest(btn.dataset.apDest as 'beach' | 'mountain' | 'home'));
+      btn.addEventListener('click', () => this.callbacks.onAutopilotDest(btn.dataset.apDest as 'beach' | 'mountain' | 'coastal' | 'home'));
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-ap-stop]').forEach((btn) => {
       btn.addEventListener('click', () => this.callbacks.onAutopilotToggleStop(btn.dataset.apStop || ''));
@@ -2010,6 +2011,10 @@ html,body{background:#05080f}
 
 type RemoteRadioState = typeof radioPlayer.state;
 
+// CarPlay 同步規則（Mo 2026-12-30）：車內 CarPlay 改目的地／停靠／速度／自駕／自動停車／繳費／
+// 車控／音樂／收音機 Podcast／導航電源／版權時，必須同輪相對更新三處：車內頁、
+// 本檔遊戲內遙控頁、assets/remote.html 獨立遙控頁（之後同步 GitHub 備援 repo），
+// 並檢查 handleRemoteCommand 白名單接受新值、state 能標示 active/disabled。
 /**
  * 顯示手機遙控頁並回傳 true（不啟動遊戲）。連線代號來源依序：
  * 手動輸入 override → ?r= 參數 → #r= hash → sessionStorage（見 detectRemoteCode）。
@@ -2144,6 +2149,7 @@ export function initCarPlayRemoteMode(overrideCode?: string): boolean {
           <div class="rm-label">🎯 目的地</div>
           <div class="rm-rowflex">
             <button class="rm-btn green" data-rm-ap-dest="beach">🏖 海邊營地</button>
+            <button class="rm-btn green" data-rm-ap-dest="coastal">🌴 濱海營地</button>
             <button class="rm-btn green" data-rm-ap-dest="mountain">⛰ 山頂營地</button>
             <button class="rm-btn green" data-rm-ap-dest="home">🏠 回家</button>
           </div>

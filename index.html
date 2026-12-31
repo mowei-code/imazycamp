@@ -114,7 +114,7 @@
       justify-content: center;
       overflow: hidden;
       isolation: isolate;
-      background: #8fd8e8 url('assets/textures/title-home.webp') 58% center / cover no-repeat;
+      background: #8fd8e8 url('assets/textures/title-home-bg.webp') 58% center / cover no-repeat;
       pointer-events: auto;
       /* 主頁拖曳轉視角用：手指／滑鼠手勢只走 JS，不讓瀏覽器接管 */
       touch-action: none;
@@ -124,7 +124,37 @@
     }
 
     /* 首頁靜態設計圖（2026-12-22 Mo 批准）：海岸卡通圖取代卡頓影片，
-       1600×900 WebP 約 222KB，無解碼器負擔；麥力寶互動只用 transform/opacity。 */
+       1600×900 WebP 約 222KB，無解碼器負擔；麥力寶互動只用 transform/opacity。
+       2026-12-30 Mo：右下麥力寶要活潑動起來打招呼。造型／材質不重畫：
+       從原設計圖切出透明圖層（title-mailibao.webp），背景補回海／路／草
+       （title-home-bg.webp），兩層同尺寸、同 cover 定位疊合；動畫只做
+       transform 彈跳搖擺，絨毛質感、虛線眼、頭頂毛線、MERCI 全保留。 */
+    .title-mailibao-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: url('assets/textures/title-mailibao.webp') 58% center / cover no-repeat;
+      transform-origin: 76.5% 90%;
+      animation: title-mailibao-live 2.8s ease-in-out infinite;
+      will-change: transform;
+    }
+    .title-mailibao-layer.cheer {
+      animation: title-mailibao-hop 0.72s cubic-bezier(0.34, 1.56, 0.64, 1) both,
+        title-mailibao-live 2.8s ease-in-out 0.72s infinite;
+    }
+    @keyframes title-mailibao-live {
+      0%, 100% { transform: translateY(0) rotate(-1.1deg) scale(1, 0.995); }
+      30% { transform: translateY(-0.85vh) rotate(1.15deg) scale(0.998, 1.012); }
+      55% { transform: translateY(0) rotate(0.4deg) scale(1.006, 0.99); }
+      78% { transform: translateY(-0.5vh) rotate(-0.7deg) scale(1, 1.008); }
+    }
+    @keyframes title-mailibao-hop {
+      0% { transform: translateY(0) rotate(0deg) scale(1, 0.97); }
+      38% { transform: translateY(-2.4vh) rotate(-2.6deg) scale(0.99, 1.03); }
+      62% { transform: translateY(-1.5vh) rotate(2.4deg) scale(1, 1.015); }
+      100% { transform: translateY(0) rotate(0deg) scale(1, 1); }
+    }
     .title-mailibao {
       position: absolute;
       right: 5.5%;
@@ -186,10 +216,12 @@
     }
     @media (max-aspect-ratio: 4/3) {
       #title-screen { background-position: 66% center; }
+      .title-mailibao-layer { background-position: 66% center; }
       .title-mailibao { right: 2%; width: 30vw; }
     }
     @media (max-aspect-ratio: 3/4) {
       #title-screen { background-position: 72% center; }
+      .title-mailibao-layer { background-position: 72% center; }
       .title-mailibao { right: 0; bottom: 2%; width: 48vw; height: 38vh; }
       .title-mailibao-bubble { right: 48%; }
     }
@@ -201,7 +233,7 @@
       pointer-events: none;
       background: linear-gradient(180deg, rgba(7, 105, 140, 0.20) 0%, rgba(7, 105, 140, 0.02) 38%, rgba(7, 105, 140, 0.10) 100%);
     }
-    #title-screen > :not(.title-mailibao) {
+    #title-screen > :not(.title-mailibao):not(.title-mailibao-layer) {
       position: relative;
       z-index: 2;
     }
@@ -420,6 +452,7 @@
       .btn-start-row,
       .title-copyright,
       .title-desc-q,
+      .title-mailibao-layer,
       .title-mailibao.cheer .title-mailibao-sparkle,
       .title-heading.cheer .title-char {
         animation: none;
@@ -3932,6 +3965,7 @@
 
   <!-- Title Screen Overlay -->
   <div id="title-screen">
+    <div class="title-mailibao-layer" id="title-mailibao-layer" aria-hidden="true"></div>
     <button id="btn-title-mailibao" class="title-mailibao" type="button" aria-label="點麥力寶打招呼">
       <span class="title-mailibao-bubble" id="title-mailibao-bubble" role="status" aria-live="polite"></span>
       <span class="title-mailibao-sparkle s1" aria-hidden="true">✦</span>
@@ -3959,7 +3993,7 @@
     <!-- 版權宣告（Mo 2026-12-23）：紅線位置、「開始旅程」正下方白色小字。
          靜態文字為 bundle 載入前備援；載入後 main.ts 以 src/version.ts
          的 COPYRIGHT_NOTICE 覆寫，版本遞增只改該常數。 -->
-    <div id="title-copyright" class="title-copyright">版權宣告：imazylab v.024</div>
+    <div id="title-copyright" class="title-copyright">版權宣告：imazylab v.028</div>
   </div>
 
   <!-- 選角：客廳左側橢圓透明按鈕（主頁不放，2026-12-15 Mo） -->
